@@ -1,0 +1,10 @@
+# 小理过马路 · Cloudflare Pages 缓存策略（由 tools/release.cjs 复制到 site/_headers）
+# 入口与清单每次回源校验；带内容哈希的静态资源一年 immutable。
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/build-manifest.json
+  Cache-Control: no-cache
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

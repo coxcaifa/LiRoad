@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 844 262" width="844" height="262" role="img" aria-labelledby="title">
+  <title id="title">小理过马路 LiRoad</title>
+  <defs>
+    <linearGradient id="gold" x1=".22" y1="0" x2=".66" y2="1">
+      <stop stop-color="#fff0a4"/>
+      <stop offset=".64" stop-color="#ffdc64"/>
+      <stop offset="1" stop-color="#f2b944"/>
+    </linearGradient>
+    <linearGradient id="cream" x1=".18" y1="0" x2=".62" y2="1">
+      <stop stop-color="#fff9e8"/>
+      <stop offset=".7" stop-color="#fff0ce"/>
+      <stop offset="1" stop-color="#f1d098"/>
+    </linearGradient>
+    <path id="letter-0" d="M22.38,54.11L42.01,58.82C35.64,82.2,28.88,103.62,21.72,123.07L2.36,115.74C10.03,95.85,16.71,75.31,22.38,54.11z M109.01,53.98C117.29,73.08,125.32,93.19,133.08,114.31L112.41,122.29C105.25,99.69,97.97,78.97,90.55,60.13L109.01,53.98z M58.36,25.71L78.78,25.71 78.78,124.77C78.78,133.37 77.44,139.7 74.75,143.78 72.07,147.86 68.62,150.27 64.42,151.01 60.21,151.75 50.6,152.12 35.59,152.12 34.29,144.71 32.67,137.82 30.75,131.45 37.73,132.23 43.84,132.63 49.07,132.63 55.27,132.63 58.36,129.01 58.36,121.76L58.36,25.71z"/>
+    <path id="letter-1" d="M105.37,77.78L105.37,91.46 119.34,91.46 119.34,77.78 105.37,77.78z M73.14,77.78L73.14,91.46 87.12,91.46 87.12,77.78 73.14,77.78z M105.37,49.4L105.37,62.95 119.34,62.95 119.34,49.4 105.37,49.4z M73.14,49.4L73.14,62.95 87.12,62.95 87.12,49.4 73.14,49.4z M55.32,33.43L137.16,33.43 137.16,107.43 105.37,107.43 105.37,117.7 137.87,117.7 137.87,133.95 105.37,133.95 105.37,146.36 144.15,146.36 144.15,162.61 46.34,162.61 46.34,147.57C33.79,151.04,20.29,155.1,5.85,159.76L1.85,139.51 18.82,135.66 18.82,100.59 5.13,100.59 5.13,82.91 18.82,82.91 18.82,52.97 4.56,52.97 4.56,35 51.33,35 51.33,52.97 37.07,52.97 37.07,82.91 50.33,82.91 50.33,100.59 37.07,100.59 37.07,131.03C42.16,129.65 47.1,128.25 51.9,126.82 51.52,133.57 51.47,140.08 51.76,146.36L87.12,146.36 87.12,133.95 54.61,133.95 54.61,117.7 87.12,117.7 87.12,107.43 55.32,107.43 55.32,33.43z"/>
+    <path id="letter-2" d="M2.85,71.61L33.94,71.61 33.94,126.85C40.5,134.73,49.41,138.66,60.68,138.66L81.65,138.93C95.63,138.93 114.11,138.71 137.1,138.25 134.48,145.77 132.44,151.83 130.99,156.44L53.62,155.29C47.33,155.15 41.84,154.06 37.16,152 32.48,149.94 28.69,146.94 25.79,143.01 18.1,150.43 12.62,155.99 9.37,159.7L1.76,138.39 15.2,126.99 15.2,89.52 2.85,89.52 2.85,71.61z M59.32,66.58C65.38,73.46 73.21,83.05 82.8,95.36 77.83,98.98 72.49,103.05 66.79,107.58 59.91,98.17 52.4,88.21 44.25,77.71L59.32,66.58z M95.83,25.86L115.52,25.86 115.52,48.26 135.2,48.26 135.2,64.68 115.52,64.68 115.52,109.88C115.52,117.62 113.74,123.47 110.19,127.43 106.64,131.39 101.65,133.48 95.22,133.71 88.8,133.93 79.95,134.05 68.69,134.05 67.51,128.35 65.83,121.88 63.66,114.64 74.43,115.36 81.81,115.72 85.79,115.72 92.49,115.72 95.83,112.01 95.83,104.59L95.83,64.68 41.81,64.68 41.81,48.26 95.83,48.26 95.83,25.86z M21.45,25.05C28.14,34.55 33.8,43.05 38.42,50.57 36.79,51.56 30.99,54.86 21.04,60.47 16.06,51.33 11.04,42.6 5.97,34.28L21.45,25.05z"/>
+    <path id="letter-3" d="M3.26,108.93L100.72,108.93 100.72,126.58 3.26,126.58 3.26,108.93z M14.39,31.15L114.29,31.15 109.2,81.65 130.72,81.65C130.13,107.94 129.52,125.04 128.89,132.96 128.25,140.88 125.58,146.8 120.88,150.71 116.17,154.62 109.86,156.72 101.94,156.99 94.02,157.26 81.35,157.39 63.93,157.39 62.67,150.97 61.04,144.18 59.05,137.03 76.6,137.76 88.64,138.12 95.16,138.12 99.27,138.12 102.16,137.41 103.81,135.98 105.46,134.56 106.69,132.88 107.51,130.96 108.32,129.04 108.96,118.21 109.41,98.48L19.14,98.48 23.48,54.09 44.79,54.09 41.81,81.65 87.89,81.65 91.35,48.12 14.39,48.12 14.39,31.15z"/>
+    <path id="letter-4" d="M85.83,126.68L85.83,142.36 116.63,142.36 116.63,126.68 85.83,126.68z M67.87,109L134.59,109 134.59,167.46 116.63,167.46 116.63,160.04 85.83,160.04 85.83,167.74 67.87,167.74 67.87,109z M85.05,57.53C88.99,64.42 94.22,70.24 100.73,74.99 107.53,70.05 112.64,64.23 116.06,57.53L85.05,57.53z M27.66,53.25L27.66,68.08 41.92,68.08 41.92,53.25 27.66,53.25z M81.7,26.02L102.09,28.44C100.04,32.63,97.86,36.67,95.53,40.56L138.02,40.56 138.02,56.67C133.22,67.32 126.42,76.47 117.63,84.12 125.33,87.07 134.12,89.13 144,90.32 142.2,95.36 140.39,101.49 138.59,108.71 123.85,105.96 111.19,101.61 100.59,95.67 89.8,101.42 77.09,105.72 62.45,108.57 60.36,102.96 57.93,97.5 55.18,92.18 66.35,90.23 76.11,87.52 84.48,84.05 80.11,79.96 76.3,75.42 73.07,70.43 70.93,72.76 68.72,75.02 66.44,77.2 65.25,75.26 62.97,71.91 59.6,67.15L59.6,84.05 47.05,84.05 47.05,101.16 58.17,101.16 58.17,117.7 47.05,117.7 47.05,138.09 63.02,136.09C62.73,138.47,62.54,144.83,62.45,155.2L4.56,163.18 2.42,143.22 7.13,142.72 7.13,93.17 21.39,93.17 21.39,141.15 29.37,140.22 29.37,84.05 9.98,84.05 9.98,35 59.6,35 59.6,58.95C69.06,49.02,76.42,38.04,81.7,26.02z"/>
+    <linearGradient id="badge-face" x1=".2" y1="0" x2=".72" y2="1">
+      <stop stop-color="#4c7960"/>
+      <stop offset=".48" stop-color="#306152"/>
+      <stop offset="1" stop-color="#1e483f"/>
+    </linearGradient>
+    <linearGradient id="badge-rim" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#a5c08a"/>
+      <stop offset=".42" stop-color="#6d9b79"/>
+      <stop offset="1" stop-color="#284a43"/>
+    </linearGradient>
+    <linearGradient id="latin-gold" x1=".2" y1="0" x2=".65" y2="1">
+      <stop stop-color="#fff7b9"/>
+      <stop offset=".56" stop-color="#ffdf7c"/>
+      <stop offset="1" stop-color="#efab47"/>
+    </linearGradient>
+    <linearGradient id="latin-cream" x1=".23" y1="0" x2=".66" y2="1">
+      <stop stop-color="#fffcef"/>
+      <stop offset=".64" stop-color="#fff1cc"/>
+      <stop offset="1" stop-color="#edc68a"/>
+    </linearGradient>
+    <path id="badge-shell" d="M314 190H528Q541 190 545 203L551 226Q555 244 535 247H308Q289 247 293 229L297 206Q300 190 314 190Z"/>
+    <g id="latin-li" fill-rule="evenodd">
+      <path d="M2 0h6q2.1 0 2.1 2.1v26.5h15q2.1 0 2.1 2.1V35q0 2-2.1 2H2q-2 0-2-2V2.1Q0 0 2 0Z"/>
+      <path d="M33.4 .4h5.8q2.1 0 2.1 2.1v4.2q0 2.1-2.1 2.1h-5.8q-2 0-2-2.1V2.5q0-2.1 2-2.1Zm.2 12.7h5.5q2.1 0 2.1 2.1v19.7q0 2.1-2.1 2.1h-5.5q-2.1 0-2.1-2.1V15.2q0-2.1 2.1-2.1Z"/>
+    </g>
+    <g id="latin-road" fill-rule="evenodd">
+      <path d="M50.6 0H63c10.2 0 15.9 4.6 15.9 12.4 0 5-2.3 8.8-7.1 10.9l7.3 11.1c.8 1.3.1 2.6-1.4 2.6h-6.1q-1.7 0-2.6-1.5l-7-10.8h-3.5V35q0 2-2.1 2h-5.8q-2.1 0-2.1-2.1V2.1q0-2.1 2.1-2.1Zm7.9 8.2v8.6h4.7c3.8 0 5.8-1.4 5.8-4.4 0-2.8-2-4.2-5.8-4.2Z"/>
+      <path d="M97.2 10.6c8.8 0 14.5 5.6 14.5 13.5 0 7.8-5.7 13.4-14.5 13.4s-14.5-5.6-14.5-13.4c0-7.9 5.7-13.5 14.5-13.5Zm0 7.6c-3.1 0-5.2 2.4-5.2 5.9 0 3.4 2.1 5.8 5.2 5.8s5.2-2.4 5.2-5.8c0-3.5-2.1-5.9-5.2-5.9Z"/>
+      <path d="M117.7 13.1c3.3-1.8 6.9-2.5 11-2.5 8.7 0 13 3.8 13 11.3v13.3q0 1.8-1.9 1.8h-4.6q-1.9 0-1.9-1.8v-1.3c-2.2 2.4-5.2 3.6-8.8 3.6-6 0-9.8-3.1-9.8-8 0-5.9 4.8-8.5 13.2-8.5h4.8v-.4c0-2.4-1.7-3.7-5-3.7-2.5 0-5 .8-7.3 1.9q-1.4.7-2.1-.7l-1.3-2.9q-.7-1.5.7-2.1Zm15 13.1h-4.8c-2.8 0-4.1.8-4.1 2.6 0 1.6 1.3 2.5 3.5 2.5 2.5 0 4.6-1.2 5.4-3Z"/>
+      <path d="M169.4 .2h5.5q2.1 0 2.1 2.1V35q0 2-2.1 2h-5.2q-2 0-2-2v-1.3c-2 2.5-4.9 3.8-8.5 3.8-7.5 0-12.7-5.5-12.7-13.4 0-7.9 5.2-13.5 12.7-13.5 3.4 0 6.3 1.2 8.1 3.4V2.3q0-2.1 2.1-2.1Zm-7.5 18c-3.6 0-5.9 2.5-5.9 5.9s2.3 5.8 5.9 5.8c3.2 0 5.5-2.3 5.5-5.8s-2.3-5.9-5.5-5.9Z"/>
+    </g>
+  </defs>
+  <g fill="#ffdb6e" stroke="#315747" stroke-width="2.6" stroke-linejoin="round">
+    <path d="M20 65L28 46 34 65 52 72 34 78 27 95 21 78 5 72Z"/>
+    <path d="M808 13L814 3 820 17 835 21 823 29 820 42 812 32 799 32 805 23Z"/>
+  </g>
+  <g transform="rotate(-4 422 219)" stroke-linejoin="round">
+    <use href="#badge-shell" transform="translate(0 5)" fill="#102b31" stroke="#102b31" stroke-width="4"/>
+    <use href="#badge-shell" fill="url(#badge-face)" stroke="#23483d" stroke-width="3.4"/>
+    <path d="M314 194H528Q537 194 541 205L547 227Q550 239 534 242H309Q296 242 297 230L302 206Q305 194 314 194Z" fill="none" stroke="url(#badge-rim)" stroke-width="1.8"/>
+    <path d="M321 195H371m95 0h53" fill="none" stroke="#d8d8a2" stroke-width="1.25" stroke-linecap="round" opacity=".52"/>
+    <path d="M310 209l4.2 7-4.2 7-4.2-7Z M532 209l4.2 7-4.2 7-4.2-7Z" fill="#caa767" stroke="#274b42" stroke-width="1.5"/>
+    <g transform="translate(333.5 199)">
+      <g transform="translate(0 3.2)" fill="#172e2c" stroke="#172e2c" stroke-width="3.5">
+        <use href="#latin-li"/><use href="#latin-road"/>
+      </g>
+      <g transform="translate(0 1.65)" stroke-width="1.6">
+        <use href="#latin-li" fill="#b47a36" stroke="#b47a36"/>
+        <use href="#latin-road" fill="#ba905a" stroke="#ba905a"/>
+      </g>
+      <use href="#latin-li" fill="url(#latin-gold)" stroke="#fff4c3" stroke-width=".8"/>
+      <use href="#latin-road" fill="url(#latin-cream)" stroke="#fff8df" stroke-width=".8"/>
+    </g>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="M245 211L276 206M252 228L277 223M564 209L602 202M567 227L591 222" stroke="#315747" stroke-width="9"/>
+    <path d="M245 209L276 204M252 226L277 221M564 207L602 200M567 225L591 220" stroke="#ffde89" stroke-width="4"/>
+  </g>
+  <g transform="rotate(-10 108 112)">
+    <g transform="translate(40.28 23.08)" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#letter-0" transform="translate(0 9)" fill="#19392e" stroke="#19392e" stroke-width="22"/>
+      <use href="#letter-0" fill="#23584b" stroke="#23584b" stroke-width="19"/>
+      <use href="#letter-0" transform="translate(0 3)" fill="#a78047" stroke="#a78047" stroke-width="5"/>
+      <use href="#letter-0" fill="url(#gold)" stroke="#fff0bf" stroke-opacity=".64" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g transform="rotate(-5 256 99)">
+    <g transform="translate(183 0.98)" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#letter-1" transform="translate(0 9)" fill="#19392e" stroke="#19392e" stroke-width="22"/>
+      <use href="#letter-1" fill="#23584b" stroke="#23584b" stroke-width="19"/>
+      <use href="#letter-1" transform="translate(0 3)" fill="#a78047" stroke="#a78047" stroke-width="5"/>
+      <use href="#letter-1" fill="url(#gold)" stroke="#fff0bf" stroke-opacity=".64" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g transform="rotate(3 416 112)">
+    <g transform="translate(346.57 19.63)" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#letter-2" transform="translate(0 9)" fill="#19392e" stroke="#19392e" stroke-width="22"/>
+      <use href="#letter-2" fill="#23584b" stroke="#23584b" stroke-width="19"/>
+      <use href="#letter-2" transform="translate(0 3)" fill="#a78047" stroke="#a78047" stroke-width="5"/>
+      <use href="#letter-2" fill="url(#cream)" stroke="#fff0bf" stroke-opacity=".64" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g transform="rotate(-3 571 106)">
+    <g transform="translate(504.01 11.73)" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#letter-3" transform="translate(0 9)" fill="#19392e" stroke="#19392e" stroke-width="22"/>
+      <use href="#letter-3" fill="#23584b" stroke="#23584b" stroke-width="19"/>
+      <use href="#letter-3" transform="translate(0 3)" fill="#a78047" stroke="#a78047" stroke-width="5"/>
+      <use href="#letter-3" fill="url(#cream)" stroke="#fff0bf" stroke-opacity=".64" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g transform="rotate(6 724 91)">
+    <g transform="translate(650.79 -5.88)" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#letter-4" transform="translate(0 9)" fill="#19392e" stroke="#19392e" stroke-width="22"/>
+      <use href="#letter-4" fill="#23584b" stroke="#23584b" stroke-width="19"/>
+      <use href="#letter-4" transform="translate(0 3)" fill="#a78047" stroke="#a78047" stroke-width="5"/>
+      <use href="#letter-4" fill="url(#cream)" stroke="#fff0bf" stroke-opacity=".64" stroke-width="1.8"/>
+    </g>
+  </g>
+</svg>

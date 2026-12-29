@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#a4d469">
+  <title>小理过马路 LiRoad · V15.2 试玩版 · 暖阳玩具镇</title>
+  <link rel="icon" href="assets/media/title-head.8547c9ad59.webp">
+    <link rel="preload" as="image" href="assets/media/title-background.3ebd56e3b5.webp" fetchpriority="high">
+  <link rel="preload" as="image" href="assets/media/title-head.8547c9ad59.webp" fetchpriority="high">
+  <link rel="preload" as="image" href="assets/media/title-lockup.51c08574e1.svg" fetchpriority="high">
+  <link rel="preload" as="image" href="assets/media/li-down.1a8206cb80.webp">
+  <link rel="stylesheet" href="assets/css/app.9cd5f2001f.css">
+</head>
+<body>
+
+  <canvas id="scene" aria-label="小理过马路，点按前进，向四个方向滑动换向"></canvas>
+  <header class="hud">
+    <div class="scoreboard">
+      <strong id="score" aria-label="本局步数">0</strong><span class="unit">步</span>
+      <span class="divider"></span>
+      <canvas class="pixel" data-icon="cup" aria-hidden="true"></canvas><span id="best" aria-label="最高步数">0</span>
+      <span class="rank" id="rank" aria-label="本版玩法">全程随机</span>
+    </div>
+    <div class="toolbar">
+      <button class="raised" id="viewBtn" aria-label="镜头对照" aria-expanded="false">
+        <canvas class="pixel" data-icon="camera" aria-hidden="true"></canvas><span>镜头</span>
+      </button>
+      <button class="raised" id="tutorialBtn" aria-label="玩法">
+        <svg class="help-icon liroad-help-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="10.25" fill="#163a40"/>
+          <path d="M8.5 9a3.5 3.5 0 0 1 7-.2c0 2.1-1.74 2.7-2.66 3.56-.56.53-.84 1.05-.84 1.89" fill="none" stroke="#fffdf2" stroke-width="2.15" stroke-linecap="round"/>
+          <circle cx="12" cy="17.85" r="1.18" fill="#fffdf2"/>
+        </svg><span>玩法</span>
+      </button>
+      <button class="raised" id="soundBtn" aria-label="关闭声音" aria-pressed="false">
+        <canvas class="pixel" data-icon="sound" aria-hidden="true"></canvas>
+      </button>
+      <button class="raised" id="pauseBtn" aria-label="暂停与操作设置"><canvas class="pixel" data-icon="pause"></canvas></button>
+      <button class="raised" id="fullBtn" aria-label="全屏"><canvas class="pixel" data-icon="expand"></canvas></button>
+    </div>
+  </header>
+  <div class="bottom">
+    <div class="hint" id="hint">
+      <canvas class="pixel" data-icon="hand"></canvas><span>点按前进</span>
+      <i></i><canvas class="pixel" data-icon="move"></canvas><span>滑动换向</span>
+    </div>
+    <div class="moves" id="moves" hidden>
+      <button class="raised" data-move="left" aria-label="左移">←</button>
+      <button class="raised" data-move="down" aria-label="后退">↓</button>
+      <button class="raised" data-move="up" aria-label="前进">↑</button>
+      <button class="raised" data-move="right" aria-label="右移">→</button>
+    </div>
+    <button class="dark" id="demoBtn"><i class="triangle"></i><span>自动试走</span></button>
+  </div>
+  <div id="notice" class="hint" role="status" hidden></div>
+  <div id="pressure" hidden>快前进 <span id="remaining"></span><i id="timeLeft"></i></div>
+  <div id="tutorialStatus" hidden></div>
+  <div id="countdown" hidden aria-live="assertive"><span id="countdownNumber"></span></div>
+  <div id="versusHud" class="versus-hud" hidden>
+    <section class="versus-player blue" id="versusP1Card" aria-label="玩家一">
+      <span class="versus-tag">蓝方</span><span class="versus-name">玩家一</span>
+      <strong id="versusP1Score">0</strong><span class="versus-unit">行</span>
+      <small id="versusP1State" class="versus-state"></small>
+    </section>
+    <div class="versus-center">
+      <span id="versusTimer" class="versus-timer" aria-label="剩余时间">01:00</span>
+      <strong id="versusLead" class="versus-lead" aria-live="polite">平局</strong>
+    </div>
+    <section class="versus-player orange" id="versusP2Card" aria-label="玩家二">
+      <small id="versusP2State" class="versus-state"></small>
+      <strong id="versusP2Score">0</strong><span class="versus-unit">行</span>
+      <span class="versus-name">玩家二</span><span class="versus-tag">橙方</span>
+    </section>
+  </div>
+  <div id="versusDivider" hidden aria-hidden="true"><span>VS</span></div>
+  <div id="recordMarker" class="liroad-record-marker" hidden></div>
+  <div id="recordCelebration" class="liroad-record-celebration" role="status" aria-live="polite" hidden>
+    <div class="liroad-record-paper" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="liroad-record-celebration-body">
+      <img id="recordMascot" alt="理想同学" draggable="false">
+      <span>恭喜！新纪录</span>
+    </div>
+  </div>
+  <div id="overlay" hidden>
+    <section id="inspector" class="panel" role="dialog" aria-labelledby="viewTitle" hidden>
+      <div class="title"><h2 id="viewTitle">镜头对照</h2><button id="closeView" aria-label="关闭镜头对照">×</button></div>
+      <div class="label">俯角<span id="angleNote"></span></div>
+      <div class="choices" data-setting="pitch" role="group" aria-label="俯角">
+        <button class="option" data-value="41">41°</button>
+        <button class="option" data-value="53">53°</button>
+        <button class="option" data-value="65">65°</button>
+      </div>
+      <div class="label">画面比例<span id="scaleNote"></span></div>
+      <div class="choices" data-setting="zoom" role="group" aria-label="画面比例">
+        <button class="option" data-value="0.85">远景</button>
+        <button class="option" data-value="1">标准</button>
+        <button class="option" data-value="1.15">近景</button>
+      </div>
+      <div class="split">
+        <label class="check"><input type="checkbox" id="oblique" checked>斜向 12°</label>
+        <label class="check"><input type="checkbox" id="grid">显示格线</label>
+      </div>
+      <div id="measurement"></div>
+      <div class="split">
+        <button class="action" id="defaults">恢复默认</button>
+        <button class="action primary" id="applyView">继续</button>
+      </div>
+    </section>
+    <section class="panel" id="pausePanel" role="dialog" aria-labelledby="pauseTitle" hidden>
+      <h2 id="pauseTitle">暂停</h2>
+      <div class="label pause-setting">操作</div>
+      <div class="choices pause-setting" data-setting="input" role="group" aria-label="操作">
+        <button class="option" data-value="gesture">点按滑动</button>
+        <button class="option" data-value="buttons">方向键</button>
+      </div>
+      <p id="inputNote" class="pause-setting"></p>
+      <div class="pause-actions">
+        <button class="action primary" id="resumeBtn">继续游戏</button>
+        <button class="action" id="restartBtn">重新开始</button>
+        <button class="action" id="homeBtn">返回首页</button>
+      </div>
+    </section>
+    <section class="panel" id="exitConfirm" role="alertdialog" aria-labelledby="exitTitle" aria-describedby="exitText" hidden>
+      <h2 id="exitTitle">返回首页？</h2>
+      <p id="exitText">本局进度不会保存。</p>
+      <div class="confirm-actions">
+        <button class="action" id="exitCancelBtn">取消</button>
+        <button class="action danger" id="exitHomeBtn">确认返回</button>
+      </div>
+    </section>
+    <section class="panel" id="result" role="dialog" aria-labelledby="resultTitle" hidden>
+      <i class="ceremony-rays" aria-hidden="true"></i>
+      <div class="ceremony-brand">
+        <img id="resultHead" alt="" draggable="false">
+        <img id="resultLogo" alt="小理过马路 LiRoad" draggable="false">
+        <i class="ceremony-spark s1" aria-hidden="true">✦</i>
+        <i class="ceremony-spark s2" aria-hidden="true">✦</i>
+        <i class="ceremony-spark s3" aria-hidden="true">✦</i>
+      </div>
+      <div class="ceremony-kicker" aria-hidden="true">本局结束</div>
+      <h2 id="resultTitle">被来车撞到了</h2>
+      <p id="resultText"></p>
+      <p id="resultCause"></p>
+      <button id="againBtn" type="button" class="action primary again">再来一局</button>
+    </section>
+    <section class="panel" id="versusResult" role="dialog" aria-labelledby="versusResultTitle" hidden>
+      <div class="ceremony-kicker">限时 60 秒 · 本局结束</div>
+      <h2 id="versusResultTitle">蓝方获胜！</h2>
+      <div class="versus-score-board">
+        <div class="versus-final blue"><img class="versus-winner" id="versusWinnerBlue" alt="" aria-hidden="true" draggable="false" hidden><span>玩家一 · 蓝方</span><strong id="versusResultP1">0</strong><em>行</em></div>
+        <span class="versus-colon">:</span>
+        <div class="versus-final orange"><img class="versus-winner" id="versusWinnerOrange" alt="" aria-hidden="true" draggable="false" hidden><span>玩家二 · 橙方</span><strong id="versusResultP2">0</strong><em>行</em></div>
+      </div>
+      <p id="versusResultText"></p>
+      <div class="versus-result-actions">
+        <button id="versusAgainBtn" type="button" class="action primary">再战一局</button>
+        <button id="versusHomeBtn" type="button" class="action">返回首页</button>
+      </div>
+    </section>
+  </div>
+  <div id="titleScreen" role="dialog" aria-label="小理过马路 LiRoad 首进标题">
+    <img id="titleBg" alt="" draggable="false">
+    <img id="titleHead" class="titlePiece" alt="" draggable="false">
+    <img id="titleLockup" class="titlePiece" alt="小理过马路 LiRoad" draggable="false">
+    <img id="titleMascot" class="titlePiece" alt="小理" draggable="false">
+    <div id="titleSparkles" aria-hidden="true">
+      <i style="--x:18%;--y:30%;--d:-.4s;--s:.85"></i>
+      <i style="--x:53%;--y:22%;--d:-2.1s;--s:.62"></i>
+      <i style="--x:58%;--y:45%;--d:-3.5s;--s:.55"></i>
+      <i style="--x:14%;--y:56%;--d:-1.4s;--s:.58"></i>
+      <i style="--x:62%;--y:70%;--d:-4.4s;--s:.66"></i>
+      <i style="--x:35%;--y:17%;--d:-3.0s;--s:.45"></i>
+      <i style="--x:79%;--y:24%;--d:-5.1s;--s:.5"></i>
+    </div>
+    <div id="titleMascotShadow" aria-hidden="true"></div>
+    <div id="titleActions">
+      <button id="startGameBtn" type="button">开始游戏</button>
+      <button id="versusBtn" type="button">双人模式</button>
+    </div>
+    <button id="titleSoundBtn" class="raised title-sound" type="button" aria-label="关闭声音" aria-pressed="false">
+      <canvas class="pixel" data-icon="sound" aria-hidden="true"></canvas>
+    </button>
+  </div>
+  <div id="versusReady" role="dialog" aria-modal="true" aria-labelledby="versusReadyTitle" hidden>
+    <div class="versus-ready-shell">
+      <header class="versus-ready-head">
+        <span class="versus-kicker">限时双人竞技</span>
+        <h2 id="versusReadyTitle">双人模式</h2>
+        <p>同一张地图 · 60 秒 · 各自复活 · 行数高者获胜</p>
+      </header>
+      <div class="versus-ready-players">
+        <section class="ready-card blue" aria-label="玩家一准备区">
+          <span class="ready-badge">蓝方</span>
+          <h3>玩家一</h3>
+          <p>左侧操作区</p>
+          <button id="readyP1Btn" class="ready-btn blue" type="button" aria-pressed="false">我准备好了</button>
+        </section>
+        <div class="ready-vs" aria-hidden="true"><strong>60</strong><span>秒竞技</span></div>
+        <section class="ready-card orange" aria-label="玩家二准备区">
+          <span class="ready-badge">橙方</span>
+          <h3>玩家二</h3>
+          <p>右侧操作区</p>
+          <button id="readyP2Btn" class="ready-btn orange" type="button" aria-pressed="false">我准备好了</button>
+        </section>
+      </div>
+      <p id="readyStatus" class="ready-status" role="status">双方都准备好后开始</p>
+      <button id="readyBackBtn" class="ready-back" type="button">返回首页</button>
+    </div>
+  </div>
+  <div id="wipe" hidden aria-hidden="true"></div>
+  <script src="assets/data/art.cf567275db.js"></script>
+  <script src="assets/data/motion.590aeb410b.js"></script>
+  <script src="assets/js/app.a8391b2cf4.js"></script>
+</body>
+</html>

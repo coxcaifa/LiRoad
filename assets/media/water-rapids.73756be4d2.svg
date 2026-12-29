@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="192" viewBox="0 0 384 192">
+  <defs>
+    <linearGradient id="foam">
+      <stop stop-color="#80d6e8" stop-opacity="0"/>
+      <stop offset=".42" stop-color="#9ce6eb" stop-opacity=".5"/>
+      <stop offset=".8" stop-color="#e2fff5" stop-opacity=".91"/>
+      <stop offset="1" stop-color="#e2fff5" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="undertow">
+      <stop stop-color="#127087" stop-opacity="0"/>
+      <stop offset=".51" stop-color="#175d79" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#0e526e" stop-opacity="0"/>
+    </linearGradient>
+    <g id="crest">
+      <path d="M0 26C36 23 65 28 93 19c19-6 25-17 43-17 7 0 12 3 15 6-7-3-13-3-19-1-13 5-22 14-40 18C63 32 36 27 0 26Z" fill="url(#foam)"/>
+      <path d="M20 33c28-4 50 1 73-4 15-3 25-9 35-13-9 7-22 14-36 17-24 6-49 2-72 0Z" fill="url(#foam)" opacity=".52"/>
+      <path d="M4 38c28-1 48 4 69 2 23-2 46-7 67-15-18 12-43 19-67 19-26 0-46-5-69-6Z" fill="url(#undertow)"/>
+    </g>
+    <g id="streak">
+      <path d="M0 15C31 11 53 16 75 12 94 9 110 4 126 2c-13 4-33 11-50 14-20 4-48 0-76-1Z" fill="url(#foam)" opacity=".78"/>
+      <path d="M17 20c26-1 44 1 66-3 17-3 27-7 39-9-12 6-25 10-38 13-22 5-45 2-67-1Z" fill="url(#undertow)"/>
+    </g>
+    <g id="spray" fill="#d3faf4">
+      <path d="M0 6l12-2.6c1.5-.3 2.2.9.7 1.8L0 6Zm16 4 8-1.1c1.8-.2 2 1.2.3 1.5L16 10Zm11-9 5.6-.8c1.5-.3 1.8.9.2 1.2L27 1Z" opacity=".67"/>
+      <ellipse cx="7" cy="13" rx="2.8" ry="1.2" opacity=".46"/>
+    </g>
+    <g id="flow">
+      <path d="M29 64c46-4 68 2 108-8 29-7 49-21 80-21-23 5-50 20-79 28-35 10-66 7-109 1Zm98 90c46-6 77 1 114-5 33-5 57-19 84-18-29 5-43 20-82 26-37 6-67-3-116-3Z" fill="url(#undertow)"/>
+      <use href="#crest" transform="translate(62 15) scale(1.04 1.05)"/>
+      <use href="#crest" transform="translate(270 58) scale(1.12 1.13)"/>
+      <use href="#crest" transform="translate(104 112) scale(1.13 1.08)"/>
+      <use href="#streak" transform="translate(248 12) scale(.87 1.07)"/>
+      <use href="#streak" transform="translate(20 78) scale(1.24 1.08)"/>
+      <use href="#streak" transform="translate(243 110) scale(1.15 .86)"/>
+      <use href="#streak" transform="translate(17 151) scale(.92 .88)"/>
+      <use href="#streak" transform="translate(280 160) scale(.95 .78)"/>
+      <use href="#spray" transform="translate(196 12)"/>
+      <use href="#spray" transform="translate(410 55) scale(.92)"/>
+      <use href="#spray" transform="translate(233 111) scale(1.12)"/>
+      <use href="#spray" transform="translate(334 161) scale(.83)"/>
+    </g>
+  </defs>
+  <use href="#flow" x="-384"/>
+  <use href="#flow"/>
+</svg>
