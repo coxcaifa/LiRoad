@@ -5959,6 +5959,11 @@ function installUi(S) {
     S.lastFrame = null;
     S.dirty = true;
     S.syncAudioSuspension();
+    // 正常单人结算后通知独立的排行榜模块（异步提交，不等待）；它不会改 S.panel / S.game。
+    if (name === 'result' && S.leaderboard && typeof S.leaderboard.onResultShown === 'function') {
+      try { S.leaderboard.onResultShown(); }
+      catch (error) { try { console.warn('[leaderboard] 结算通知失败：' + (error && error.message || error)); } catch {} }
+    }
   }
   function exitPanel() {
     if (S.panel === 'exitConfirm') { showPanel('pausePanel'); return; }
@@ -6052,18 +6057,33 @@ function installUi(S) {
     exitPanel();
   };
 
-  const fullButton = $('fullBtn');
-  fullButton.hidden = !document.documentElement.requestFullscreen || document.fullscreenEnabled === false;
-  fullButton.onclick = async () => {
+  // 全屏：局内工具栏与首页右上角（静音左侧）共用同一套切换逻辑和状态。
+  const fullButtons = [$('fullBtn'), $('titleFullBtn')].filter(Boolean);
+  const fullscreenSupported = typeof document.documentElement.requestFullscreen === 'function' &&
+    document.fullscreenEnabled !== false && typeof document.exitFullscreen === 'function';
+  function syncFullscreenUi() {
+    const active = !!document.fullscreenElement;
+    for (const button of fullButtons) {
+      button.hidden = !fullscreenSupported;
+      button.setAttribute('aria-label', active ? '退出全屏' : '全屏');
+      button.setAttribute('aria-pressed', String(active));
+      button.dataset.fullscreen = active ? 'on' : 'off';
+    }
+  }
+  async function toggleFullscreen() {
+    if (!fullscreenSupported) { notify('当前浏览器无法切换全屏'); return; }
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
     } catch { notify('当前浏览器无法切换全屏'); }
-  };
+    syncFullscreenUi();
+  }
+  for (const button of fullButtons) button.onclick = toggleFullscreen;
   document.addEventListener('fullscreenchange', () => {
-    fullButton.setAttribute('aria-label', document.fullscreenElement ? '退出全屏' : '全屏');
+    syncFullscreenUi();
     S.resize();
   });
+  syncFullscreenUi();
   canvas.addEventListener('contextmenu', event => event.preventDefault());
   // 手势由画布的 Pointer Events 处理。阻止浏览器把连续滑动当成惯性滚动，
   // 否则紧接着点工具栏时，Chrome 可能只发 touchend，吞掉按钮的第一次 click。
@@ -6131,6 +6151,8 @@ function installUi(S) {
   };
   document.addEventListener('keydown', event => {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+    // 排行榜弹层打开时，键盘（方向键/回车/Esc/空格）由弹层自己处理，不能误触游戏操作。
+    if (S.leaderboard && typeof S.leaderboard.isOpen === 'function' && S.leaderboard.isOpen()) return;
     if (S.versus.active && S.versus.phase === 'ready') {
       if (event.key === 'a' || event.key === 'A') { event.preventDefault(); markVersusReady(0); }
       else if (event.key === 'l' || event.key === 'L') { event.preventDefault(); markVersusReady(1); }
@@ -6217,6 +6239,1036 @@ function installUi(S) {
 }
 
 module.exports = { installUi };
+  };
+  __modules["leaderboard/config.js"] = function (module, exports, __require) {
+'use strict';
+// 排行榜独立配置。
+// 正式默认只指向本项目的腾讯云 CloudBase HTTP 网关（公开地址，不含任何密钥）：
+//   https://magnetic-wolf-d8gz45w4o0d552914-1532210660.ap-shanghai.app.tcloudbase.com/liroad-rank
+// 请求地址为 endpoint + '/v1/players'、'/v1/leaderboard'、'/v1/scores'。
+// 不使用本地/测试服务作为默认值；测试注入 window.__LIROAD_LEADERBOARD__ 覆盖。
+// 也支持 window.__LIROAD_LEADERBOARD__ = false 直接关闭全部排行榜入口，恢复 V15.2 游戏体验。
+const PRODUCTION_ENDPOINT = 'https://magnetic-wolf-d8gz45w4o0d552914-1532210660.ap-shanghai.app.tcloudbase.com/liroad-rank';
+const DEFAULT_TIMEOUT_MS = 3000;
+
+const DEFAULT_CONFIG = Object.freeze({
+  enabled: true,
+  endpoint: PRODUCTION_ENDPOINT,
+  timeoutMs: DEFAULT_TIMEOUT_MS
+});
+
+function normalizeEndpoint(raw) {
+  if (typeof raw !== 'string') return '';
+  let value = raw.trim();
+  if (!value) return '';
+  while (value.endsWith('/')) value = value.slice(0, -1);
+  return value;
+}
+
+function resolveConfig(raw) {
+  if (raw === false) return Object.freeze({enabled: false, endpoint: '', timeoutMs: DEFAULT_TIMEOUT_MS});
+  if (raw === undefined || raw === true) return DEFAULT_CONFIG;
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const timeout = Number(input.timeoutMs);
+  const timeoutMs = Number.isFinite(timeout)
+    ? Math.min(30000, Math.max(100, Math.round(timeout)))
+    : DEFAULT_TIMEOUT_MS;
+  return Object.freeze({
+    enabled: input.enabled !== false,
+    endpoint: input.endpoint === undefined ? PRODUCTION_ENDPOINT : normalizeEndpoint(input.endpoint),
+    timeoutMs
+  });
+}
+
+function readRuntimeConfig(scope) {
+  const root = scope || (typeof globalThis !== 'undefined' ? globalThis : {});
+  return resolveConfig(root.__LIROAD_LEADERBOARD__);
+}
+
+module.exports = { DEFAULT_CONFIG, DEFAULT_TIMEOUT_MS, PRODUCTION_ENDPOINT, resolveConfig, readRuntimeConfig, normalizeEndpoint };
+  };
+  __modules["leaderboard/api.js"] = function (module, exports, __require) {
+'use strict';
+// 排行榜 HTTP 适配层：页面只依赖这里的 register / getLeaderboard / submitScore。
+// 不依赖游戏状态、不自动重试、不打印请求内容（尤其是 Authorization 凭证）。
+// 接口契约（v1）：
+//   POST {endpoint}/v1/players     {nickname} -> 201 {playerId, credential, nickname}
+//                                  409 {error:'nickname_taken'} / 400 {error:'invalid_nickname'}
+//   GET  {endpoint}/v1/leaderboard [Authorization: Bearer <credential>]
+//        -> 200 {weekKey, boards:{all:{entries:[{rank,nickname,score}],self}, week:{...}}}
+//   POST {endpoint}/v1/scores      Authorization: Bearer <credential>
+//        {roundId, score, durationMs, gameVersion, mode:'single'}
+//        -> 201/200 {roundId, duplicate, personal:{all:{rank,score}, week:{rank,score}}}
+const DEFAULT_TIMEOUT_MS = 3000;
+
+class LeaderboardApiError extends Error {
+  constructor(code, message, details) {
+    super(message || code);
+    this.name = 'LeaderboardApiError';
+    this.code = code;
+    if (details && typeof details === 'object') Object.assign(this, details);
+  }
+}
+
+function nonEmptyString(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= (max || 1000);
+}
+
+function parseScope(value, label) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.entries)) {
+    throw new LeaderboardApiError('bad_response', label + ' 榜单格式错误');
+  }
+  if (!Object.prototype.hasOwnProperty.call(value, 'self')) {
+    throw new LeaderboardApiError('bad_response', label + ' 榜单缺少 self');
+  }
+  const entries = value.entries.map(item => {
+    if (!item || typeof item !== 'object' ||
+        !Number.isInteger(item.rank) || item.rank < 1 ||
+        !nonEmptyString(item.nickname, 40) ||
+        !Number.isFinite(item.score) || item.score < 0) {
+      throw new LeaderboardApiError('bad_response', label + ' 榜单条目格式错误');
+    }
+    return {rank: item.rank, nickname: item.nickname, score: item.score};
+  });
+  let self = null;
+  if (value.self !== null) {
+    const item = value.self;
+    if (!item || typeof item !== 'object' || !nonEmptyString(item.nickname, 40)) {
+      throw new LeaderboardApiError('bad_response', label + ' 个人排名格式错误');
+    }
+    const rankOk = item.rank === null || (Number.isInteger(item.rank) && item.rank >= 1);
+    const scoreOk = item.score === null || (Number.isFinite(item.score) && item.score >= 0);
+    if (!rankOk || !scoreOk || ((item.rank === null) !== (item.score === null))) {
+      throw new LeaderboardApiError('bad_response', label + ' 个人排名数值错误');
+    }
+    self = {rank: item.rank, nickname: item.nickname, score: item.score};
+  }
+  return {entries, self};
+}
+
+function parseBoardPayload(payload) {
+  if (!payload || typeof payload !== 'object' || !payload.boards || typeof payload.boards !== 'object') {
+    throw new LeaderboardApiError('bad_response', '排行榜数据格式错误');
+  }
+  return {
+    weekKey: typeof payload.weekKey === 'string' ? payload.weekKey : '',
+    boards: {
+      all: parseScope(payload.boards.all, '总榜'),
+      week: parseScope(payload.boards.week, '周榜')
+    }
+  };
+}
+
+function parsePersonal(value, label) {
+  if (!value || typeof value !== 'object') throw new LeaderboardApiError('bad_response', label + ' 个人成绩格式错误');
+  const rankOk = value.rank === null || (Number.isInteger(value.rank) && value.rank >= 1);
+  const scoreOk = value.score === null || (Number.isFinite(value.score) && value.score >= 0);
+  if (!rankOk || !scoreOk) throw new LeaderboardApiError('bad_response', label + ' 个人成绩数值错误');
+  return {rank: value.rank, score: value.score};
+}
+
+function parseSubmitPayload(payload) {
+  if (!payload || typeof payload !== 'object' || !nonEmptyString(payload.roundId, 64) ||
+      !payload.personal || typeof payload.personal !== 'object') {
+    throw new LeaderboardApiError('bad_response', '成绩提交返回格式错误');
+  }
+  return {
+    roundId: payload.roundId,
+    duplicate: !!payload.duplicate,
+    personal: {
+      all: parsePersonal(payload.personal.all, '总榜'),
+      week: parsePersonal(payload.personal.week, '周榜')
+    }
+  };
+}
+
+function createApi(options) {
+  const input = options || {};
+  const endpoint = typeof input.endpoint === 'string' ? input.endpoint.replace(/\/+$/, '') : '';
+  const timeoutNumber = Number(input.timeoutMs);
+  const timeoutMs = Number.isFinite(timeoutNumber) && timeoutNumber > 0 ? timeoutNumber : DEFAULT_TIMEOUT_MS;
+  const fetchImpl = input.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+
+  async function request(path, opts) {
+    const options = opts || {};
+    if (!endpoint) throw new LeaderboardApiError('not_configured', '排行榜服务尚未接通');
+    if (typeof fetchImpl !== 'function') throw new LeaderboardApiError('unsupported', '当前环境不支持网络请求');
+    const controller = new AbortController();
+    let timedOut = false;
+    let externallyAborted = false;
+    const external = options.signal || null;
+    const timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch {} }, timeoutMs);
+    const onExternalAbort = () => { externallyAborted = true; try { controller.abort(); } catch {} };
+    if (external) {
+      if (external.aborted) { clearTimeout(timer); throw new LeaderboardApiError('aborted', '请求已取消'); }
+      external.addEventListener('abort', onExternalAbort, {once: true});
+    }
+    const transport = () => {
+      if (timedOut) return new LeaderboardApiError('timeout', '排行榜请求超时');
+      if (externallyAborted || (external && external.aborted)) return new LeaderboardApiError('aborted', '请求已取消');
+      return new LeaderboardApiError('network', '网络连接失败');
+    };
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (options.credential) headers['Authorization'] = 'Bearer ' + options.credential;
+      if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+      let response;
+      try {
+        response = await fetchImpl(endpoint + path, {
+          method: options.method || 'GET',
+          headers,
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          signal: controller.signal,
+          cache: 'no-store',
+          credentials: 'omit',
+          mode: 'cors'
+        });
+      } catch (error) {
+        if (timedOut || externallyAborted) throw transport();
+        throw new LeaderboardApiError('network', '网络连接失败', {cause: String(error && error.message || error)});
+      }
+      let payload = null;
+      let parsed = false;
+      try { payload = await response.json(); parsed = true; } catch (error) {
+        if (timedOut || externallyAborted) throw transport();
+      }
+      if (timedOut || externallyAborted) throw transport();
+      if (!response.ok) {
+        const serverError = parsed && payload && typeof payload.error === 'string' ? payload.error : '';
+        if (response.status === 409) {
+          const code = serverError === 'round_conflict' ? 'round_conflict' : 'nickname_taken';
+          throw new LeaderboardApiError(code, code === 'round_conflict' ? '对局编号冲突' : '昵称已被登记', {status: 409});
+        }
+        if (response.status === 401) throw new LeaderboardApiError('unauthorized', '匿名身份无效', {status: 401});
+        if (response.status === 429) throw new LeaderboardApiError('rate_limited', '操作过于频繁', {status: 429});
+        if (response.status === 400 || response.status === 422) {
+          const allowed = ['invalid_nickname', 'invalid_round', 'invalid_score', 'invalid_mode', 'invalid_request'];
+          const code = allowed.includes(serverError) ? serverError : 'bad_request';
+          throw new LeaderboardApiError(code, '请求校验失败', {status: response.status});
+        }
+        if (response.status >= 500) throw new LeaderboardApiError('server', '排行榜服务暂时不可用', {status: response.status});
+        throw new LeaderboardApiError('http', '排行榜请求失败', {status: response.status});
+      }
+      if (!parsed) throw new LeaderboardApiError('bad_response', '排行榜返回内容无法解析');
+      return payload;
+    } finally {
+      clearTimeout(timer);
+      if (external) external.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  async function register(nickname, opts) {
+    const payload = await request('/v1/players', {
+      method: 'POST', body: {nickname}, signal: opts && opts.signal
+    });
+    if (!payload || typeof payload !== 'object' ||
+        !nonEmptyString(payload.playerId, 128) || !nonEmptyString(payload.credential, 512) ||
+        !nonEmptyString(payload.nickname, 40)) {
+      throw new LeaderboardApiError('bad_response', '登记返回格式错误');
+    }
+    return {playerId: payload.playerId, credential: payload.credential, nickname: payload.nickname};
+  }
+
+  async function getLeaderboard(identity, opts) {
+    const payload = await request('/v1/leaderboard', {
+      signal: opts && opts.signal,
+      credential: identity && identity.credential
+    });
+    return parseBoardPayload(payload);
+  }
+
+  async function submitScore(round, identity, opts) {
+    if (!identity || !identity.credential) throw new LeaderboardApiError('unauthorized', '还没有登记昵称');
+    if (!round || typeof round !== 'object') throw new LeaderboardApiError('invalid_score', '成绩数据缺失');
+    const payload = await request('/v1/scores', {
+      method: 'POST',
+      credential: identity.credential,
+      signal: opts && opts.signal,
+      body: {
+        roundId: round.roundId, score: round.score, durationMs: round.durationMs,
+        gameVersion: round.gameVersion, mode: 'single'
+      }
+    });
+    const result = parseSubmitPayload(payload);
+    if (result.roundId !== round.roundId) throw new LeaderboardApiError('bad_response', '成绩提交返回编号不符');
+    return result;
+  }
+
+  return {
+    endpoint, timeoutMs, configured: !!endpoint && typeof fetchImpl === 'function',
+    register, getLeaderboard, submitScore
+  };
+}
+
+module.exports = {
+  LeaderboardApiError, createApi, parseBoardPayload, parseSubmitPayload, DEFAULT_TIMEOUT_MS
+};
+  };
+  __modules["leaderboard/storage.js"] = function (module, exports, __require) {
+'use strict';
+// 排行榜自己的本地数据：
+//   identity —— 只在云端登记成功之后保存 { playerId, credential, nickname }。
+//                绝不根据昵称缓存“已占名”；本地缓存被云端否认也不能继续当作已登记。
+//   pending  —— 正常单人结算等待同步的成绩（roundId 为服务端去重键），上限 20 条。
+const IDENTITY_KEY = 'liroad.leaderboard.identity.v1';
+const PENDING_KEY = 'liroad.leaderboard.pending.v1';
+const MAX_PENDING = 20;
+const ROUND_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+function isIdentity(value) {
+  return !!value && typeof value === 'object' &&
+    typeof value.playerId === 'string' && value.playerId.length > 0 && value.playerId.length <= 128 &&
+    typeof value.credential === 'string' && value.credential.length > 0 && value.credential.length <= 512 &&
+    typeof value.nickname === 'string' && value.nickname.length > 0 && value.nickname.length <= 40;
+}
+
+function pickIdentity(value) {
+  return {playerId: value.playerId, credential: value.credential, nickname: value.nickname};
+}
+
+function isPendingScore(value) {
+  return !!value && typeof value === 'object' &&
+    typeof value.roundId === 'string' && ROUND_ID.test(value.roundId) &&
+    Number.isInteger(value.score) && value.score >= 0 &&
+    Number.isInteger(value.durationMs) && value.durationMs >= 0 &&
+    typeof value.gameVersion === 'string' && value.gameVersion.length > 0 && value.gameVersion.length <= 32 &&
+    Number.isFinite(value.completedAt);
+}
+
+function pickPending(value) {
+  return {
+    roundId: value.roundId, score: value.score, durationMs: value.durationMs,
+    gameVersion: value.gameVersion, completedAt: value.completedAt
+  };
+}
+
+function defaultStorage() {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
+}
+
+function createIdentityStore(storage) {
+  const explicit = storage !== undefined;
+  let memory = null;
+  const getStore = () => explicit ? storage : defaultStorage();
+  function read() {
+    if (memory) return pickIdentity(memory);
+    let raw = null;
+    try { const store = getStore(); raw = store ? store.getItem(IDENTITY_KEY) : null; } catch { raw = null; }
+    if (!raw) return null;
+    try {
+      const value = JSON.parse(raw);
+      if (!isIdentity(value)) return null;
+      memory = pickIdentity(value);
+      return pickIdentity(memory);
+    } catch { return null; }
+  }
+  function save(identity) {
+    if (!isIdentity(identity)) throw new TypeError('invalid leaderboard identity');
+    memory = pickIdentity(identity);
+    try { const store = getStore(); if (store) store.setItem(IDENTITY_KEY, JSON.stringify(memory)); } catch {}
+    return pickIdentity(memory);
+  }
+  function clear() {
+    memory = null;
+    try { const store = getStore(); if (store) store.removeItem(IDENTITY_KEY); } catch {}
+  }
+  return {read, save, clear};
+}
+
+function createPendingStore(storage) {
+  const explicit = storage !== undefined;
+  let cache = null;
+  const getStore = () => explicit ? storage : defaultStorage();
+  function load() {
+    if (cache) return cache.map(pickPending);
+    let raw = null;
+    try { const store = getStore(); raw = store ? store.getItem(PENDING_KEY) : null; } catch { raw = null; }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        cache = Array.isArray(parsed) ? parsed.filter(isPendingScore).slice(-MAX_PENDING).map(pickPending) : [];
+      } catch { cache = []; }
+    } else cache = [];
+    return cache.map(pickPending);
+  }
+  function persist(list) {
+    cache = list.slice(-MAX_PENDING).map(pickPending);
+    try { const store = getStore(); if (store) store.setItem(PENDING_KEY, JSON.stringify(cache)); } catch {}
+  }
+  function add(record) {
+    if (!isPendingScore(record)) throw new TypeError('invalid pending score');
+    const list = load();
+    if (list.some(item => item.roundId === record.roundId)) return false;
+    list.push(pickPending(record));
+    persist(list);
+    return true;
+  }
+  function remove(roundId) {
+    const list = load();
+    const next = list.filter(item => item.roundId !== roundId);
+    if (next.length === list.length) return false;
+    persist(next);
+    return true;
+  }
+  function clear() { persist([]); }
+  return {list: load, add, remove, clear};
+}
+
+module.exports = {
+  IDENTITY_KEY, PENDING_KEY, MAX_PENDING, ROUND_ID,
+  isIdentity, isPendingScore, createIdentityStore, createPendingStore
+};
+  };
+  __modules["leaderboard/nickname.js"] = function (module, exports, __require) {
+'use strict';
+// 昵称展示形式与校验（与云端同一口径，但最终唯一性和权属只由服务端裁决）。
+// 规则（#1013）：2–10 个字符；仅中文、英文、数字；不允许空白和特殊字符；
+// 英文大小写视为相同、全角半角先统一（NFKC），例如 LiRoad = liroad = ＬｉＲｏａｄ。
+const NICKNAME_MIN = 2;
+const NICKNAME_MAX = 10;
+const NICKNAME_BODY = /^[0-9A-Za-z\u3400-\u4dbf\u4e00-\u9fff]+$/u;
+
+function validateNickname(raw) {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return {ok: false, reason: 'empty', message: '请输入昵称'};
+  }
+  const normalized = typeof raw.normalize === 'function' ? raw.normalize('NFKC') : raw;
+  const chars = Array.from(normalized);
+  if (chars.length < NICKNAME_MIN || chars.length > NICKNAME_MAX) {
+    return {ok: false, reason: 'length', message: '昵称需要 2–10 个字符'};
+  }
+  if (!NICKNAME_BODY.test(normalized)) {
+    return {ok: false, reason: 'characters', message: '昵称只能使用中文、英文或数字，不能有空格或符号'};
+  }
+  return {ok: true, nickname: normalized, key: normalized.toLowerCase()};
+}
+
+module.exports = { NICKNAME_MIN, NICKNAME_MAX, validateNickname };
+  };
+  __modules["leaderboard/ui.js"] = function (module, exports, __require) {
+'use strict';
+// 排行榜界面与结算成绩同步。
+// 只有本文件的点击/结算回调会触发网络请求；不改 S.panel / S.titleOpen / S.game，
+// 所以查榜、登记、提交失败或迟到都不会阻塞开局、结算与再来一局，也不会改动游戏状态。
+const { $ } = __require("dom.js");
+const { validateNickname } = __require("leaderboard/nickname.js");
+
+const GAME_VERSION = 'V15.2';
+const TABS = ['all', 'week'];
+
+function newRoundId() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return 'r-' + crypto.randomUUID();
+  } catch {}
+  let hex = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
+    }
+  } catch {}
+  if (!hex) {
+    for (let i = 0; i < 8; i++) hex += Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
+  }
+  return 'r-' + Date.now().toString(36) + '-' + hex.slice(0, 32);
+}
+
+function registerErrorMessage(error) {
+  const code = error && error.code;
+  if (code === 'nickname_taken') return '这个昵称已经被登记了，请换一个试试';
+  if (code === 'invalid_nickname') return '昵称只能使用 2–10 个中文、英文或数字，请修改后再试';
+  if (code === 'rate_limited') return '操作有点频繁，请稍后再试';
+  if (code === 'timeout') return '登记请求超时，还没有确认登记成功，请稍后重试';
+  if (code === 'network') return '网络连接失败，还没有确认登记成功，请检查网络后重试';
+  if (code === 'not_configured') return '排行榜服务尚未接通，暂时不能登记昵称';
+  if (code === 'server' || code === 'bad_response' || code === 'http') return '排行榜服务暂时不可用，还没有确认登记成功，请稍后重试';
+  return '登记没有成功，请稍后再试';
+}
+
+function boardErrorMessage(error) {
+  const code = error && error.code;
+  if (code === 'timeout') return '排行榜加载超时，请稍后重试';
+  if (code === 'network') return '网络连接失败，暂时无法查看排行榜';
+  if (code === 'not_configured') return '排行榜服务尚未接通，暂时无法查看排名';
+  return '排行榜暂时不可用，请稍后重试';
+}
+
+function installLeaderboardUi(S, deps) {
+  const { config, api, identityStore, pendingStore } = deps;
+  const layer = $('leaderboardLayer');
+  const panel = $('leaderboardPanel');
+  const titleRankBtn = $('titleRankBtn');
+  const resultRankBtn = $('resultRankBtn');
+  if (!layer || !panel || !titleRankBtn || !resultRankBtn) return null;
+
+  const state = {
+    open: false, session: 0, source: '', opener: null,
+    identity: null, identityEpoch: 0,
+    boards: null, boardsEpoch: -1, weekKey: '',
+    boardState: 'idle', boardError: '',
+    activeTab: 'all',
+    registering: false, formError: '', justRegistered: false,
+    boardAbort: null, registerAbort: null
+  };
+  const resultState = {game: null, roundId: '', status: '', code: '', rank: null};
+  let lastSettledGame = null;
+  let flushChain = null;
+
+  const tabAll = $('lbTabAll');
+  const tabWeek = $('lbTabWeek');
+  const list = $('lbList');
+  const listRegion = $('lbListRegion');
+  const statusEl = $('lbStatus');
+  const emptyEl = $('lbEmpty');
+  const retryBtn = $('lbRetryBtn');
+  const columnsEl = $('lbColumns');
+  const selfEl = $('lbSelf');
+  const selfName = $('lbSelfName');
+  const selfRank = $('lbSelfRank');
+  const selfScore = $('lbSelfScore');
+  const formEl = $('lbForm');
+  const inputEl = $('lbNickname');
+  const registerBtn = $('lbRegisterBtn');
+  const formMsg = $('lbFormMsg');
+  const subtitle = $('lbSubtitle');
+
+  function isCurrent(session) { return state.open && state.session === session; }
+
+  function displayBoardsForIdentity() {
+    return !!(state.boards && state.boardsEpoch === state.identityEpoch && state.identity);
+  }
+
+  function renderTabs() {
+    for (const tab of TABS) {
+      const button = tab === 'all' ? tabAll : tabWeek;
+      if (!button) continue;
+      const active = state.activeTab === tab;
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      button.classList.toggle('is-active', active);
+    }
+    if (listRegion) listRegion.setAttribute('aria-labelledby', state.activeTab === 'all' ? 'lbTabAll' : 'lbTabWeek');
+    if (subtitle) {
+      subtitle.textContent = state.activeTab === 'all'
+        ? '每位玩家只保留最高步数'
+        : '本周内每位玩家的最高步数';
+    }
+  }
+
+  function renderBoardStatus() {
+    if (!statusEl) return;
+    let text = '';
+    if (state.boardState === 'loading' || state.boardState === 'idle') {
+      text = state.boards ? '正在刷新排行榜…' : '正在加载排行榜…';
+    } else if (state.boardState === 'error') {
+      text = boardErrorMessage({code: state.boardError});
+    } else if (state.boardState === 'unconfigured') {
+      text = '排行榜服务尚未接通，暂时无法查看排名';
+    }
+    statusEl.textContent = text;
+    statusEl.hidden = !text;
+    statusEl.dataset.state = state.boardState;
+    if (retryBtn) retryBtn.hidden = !(state.boardState === 'error' && api.configured);
+    if (listRegion) listRegion.setAttribute('aria-busy', String(state.boardState === 'loading' || state.boardState === 'idle'));
+  }
+
+  function renderList() {
+    if (!list) return;
+    const scope = state.boards ? state.boards[state.activeTab] : null;
+    const entries = scope && Array.isArray(scope.entries) ? scope.entries : [];
+    const ownRank = displayBoardsForIdentity() && scope && scope.self ? scope.self.rank : null;
+    const fragment = document.createDocumentFragment();
+    for (const entry of entries) {
+      const row = document.createElement('li');
+      row.className = 'lb-row';
+      row.dataset.rank = String(entry.rank);
+      if (ownRank !== null && ownRank !== undefined && entry.rank === ownRank) row.classList.add('is-self');
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = String(entry.rank);
+      const name = document.createElement('span');
+      name.className = 'lb-name';
+      name.textContent = entry.nickname;
+      const score = document.createElement('span');
+      score.className = 'lb-score';
+      const value = document.createElement('strong');
+      value.textContent = String(entry.score);
+      const unit = document.createElement('span');
+      unit.className = 'lb-unit';
+      unit.textContent = '步';
+      score.appendChild(value);
+      score.appendChild(unit);
+      row.appendChild(rank);
+      row.appendChild(name);
+      row.appendChild(score);
+      fragment.appendChild(row);
+    }
+    list.replaceChildren(fragment);
+    const empty = state.boardState === 'ok' && state.boards && entries.length === 0;
+    if (emptyEl) emptyEl.hidden = !empty;
+    if (columnsEl) columnsEl.hidden = entries.length === 0;
+  }
+
+  function renderSelf() {
+    if (!selfEl) return;
+    const identity = state.identity;
+    if (!identity) { selfEl.hidden = true; return; }
+    selfEl.hidden = false;
+    const hasBoard = displayBoardsForIdentity();
+    const scope = hasBoard && state.boards ? state.boards[state.activeTab] : null;
+    const self = scope && scope.self ? scope.self : null;
+    const nickname = self && self.nickname ? self.nickname : identity.nickname;
+    if (selfName) selfName.textContent = nickname;
+    let meta = '';
+    let scoreText = '';
+    const syncing = state.boardState === 'loading' || state.boardState === 'idle' ||
+      (state.boardState === 'ok' && !hasBoard);
+    if (syncing) {
+      meta = state.justRegistered ? '登记成功，正在更新排名…' : '正在同步排名…';
+    } else if (state.boardState === 'error' || state.boardState === 'unconfigured') {
+      meta = state.justRegistered ? '登记成功，排名暂时无法更新' : '排名暂时无法更新';
+    } else if (self && self.rank !== null && self.rank !== undefined) {
+      meta = '第 ' + self.rank + ' 名';
+      scoreText = self.score !== null && self.score !== undefined ? self.score + ' 步' : '';
+    } else {
+      meta = '暂未上榜';
+    }
+    if (selfRank) selfRank.textContent = meta;
+    if (selfScore) selfScore.textContent = scoreText;
+    selfEl.dataset.board = state.activeTab;
+  }
+
+  function renderForm() {
+    if (!formEl) return;
+    const show = !!api.configured && !state.identity;
+    formEl.hidden = !show;
+    if (registerBtn) {
+      registerBtn.disabled = state.registering;
+      registerBtn.textContent = state.registering ? '登记中…' : '登记昵称';
+    }
+    if (inputEl) inputEl.disabled = state.registering;
+    if (formMsg) {
+      formMsg.textContent = state.formError || '';
+      formMsg.hidden = !state.formError;
+    }
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderBoardStatus();
+    renderList();
+    renderSelf();
+    renderForm();
+  }
+
+  function updateResultStatusDom() {
+    const el = $('resultRankStatus');
+    if (!el) return;
+    if (!config.enabled || !api.configured || !resultState.game || resultState.game !== S.game) {
+      el.hidden = true;
+      return;
+    }
+    let text = '';
+    if (resultState.status === 'unregistered') text = '登记昵称后，本局成绩即可上榜';
+    else if (resultState.status === 'pending') text = '成绩待同步，下次结算时会自动重试';
+    else if (resultState.status === 'submitting') text = '正在提交成绩…';
+    else if (resultState.status === 'ok') {
+      text = resultState.rank ? '成绩已提交 · 总榜第 ' + resultState.rank + ' 名' : '成绩已提交';
+    } else if (resultState.status === 'failed') text = '本局成绩未计入排行榜';
+    el.textContent = text;
+    el.dataset.state = resultState.status;
+    el.hidden = !text;
+  }
+
+  // ---------- 榜单加载（只更新排行榜自己的状态） ----------
+  async function loadBoard() {
+    if (!api.configured) {
+      state.boardState = 'unconfigured';
+      state.boardError = '';
+      renderAll();
+      return;
+    }
+    const session = state.session;
+    if (state.boardAbort) state.boardAbort.abort();
+    const abort = new AbortController();
+    state.boardAbort = abort;
+    state.boardState = 'loading';
+    state.boardError = '';
+    renderAll();
+    const identityUsed = state.identity;
+    const epochUsed = state.identityEpoch;
+    try {
+      const data = await api.getLeaderboard(identityUsed, {signal: abort.signal});
+      if (!isCurrent(session) || state.boardAbort !== abort) return;
+      state.boardAbort = null;
+      state.boards = data.boards;
+      state.weekKey = data.weekKey || '';
+      state.boardsEpoch = epochUsed;
+      state.boardState = 'ok';
+      if (identityUsed) {
+        const allSelf = data.boards.all.self;
+        const weekSelf = data.boards.week.self;
+        if (allSelf === null && weekSelf === null) {
+          // 云端明确否认这份本地凭证：不再把它当作已登记，重新开放登记。
+          identityStore.clear();
+          state.identity = null;
+          state.identityEpoch++;
+          state.justRegistered = false;
+          state.boardsEpoch = state.identityEpoch;
+        } else {
+          const fresh = (allSelf && allSelf.nickname) || (weekSelf && weekSelf.nickname);
+          if (fresh && fresh !== state.identity.nickname) {
+            state.identity = identityStore.save({...state.identity, nickname: fresh});
+            state.identityEpoch++;
+            state.boardsEpoch = state.identityEpoch;
+          }
+        }
+      }
+      renderAll();
+    } catch (error) {
+      if (!isCurrent(session) || state.boardAbort !== abort) return;
+      state.boardAbort = null;
+      if (error && error.code === 'aborted') return;
+      state.boardError = (error && error.code) || 'network';
+      state.boardState = 'error';
+      renderAll();
+    }
+  }
+
+  // ---------- 成绩提交流水线（只在结算/登记成功后启动，从不被开局/重玩等待） ----------
+  function markCurrent(round) {
+    if (!round || resultState.roundId !== round.roundId || resultState.game !== S.game) return false;
+    return true;
+  }
+
+  function flushScores() {
+    if (flushChain) return flushChain;
+    flushChain = (async () => {
+      try {
+        while (true) {
+          const identity = identityStore.read();
+          if (!identity) break;
+          const pending = pendingStore.list();
+          if (!pending.length) break;
+          const round = pending[0];
+          if (markCurrent(round) && resultState.status !== 'ok' && resultState.status !== 'failed') {
+            resultState.status = 'submitting';
+            updateResultStatusDom();
+          }
+          let outcome = null;
+          let stop = false;
+          try {
+            const response = await api.submitScore(round, identity);
+            pendingStore.remove(round.roundId);
+            outcome = {status: 'ok', rank: response.personal.all.rank, code: ''};
+          } catch (error) {
+            const code = (error && error.code) || 'network';
+            if (code === 'network' || code === 'timeout' || code === 'server' || code === 'rate_limited') {
+              outcome = {status: 'pending', code};
+              stop = true;
+            } else {
+              // 4xx/校验失败等永久性问题：丢弃这一局，避免队列卡死；不影响本地成绩。
+              pendingStore.remove(round.roundId);
+              outcome = {status: 'failed', code};
+            }
+          }
+          if (markCurrent(round)) {
+            resultState.status = outcome.status;
+            resultState.code = outcome.code || '';
+            resultState.rank = outcome.status === 'ok' ? outcome.rank : null;
+            updateResultStatusDom();
+          }
+          if (stop) break;
+        }
+      } finally {
+        flushChain = null;
+      }
+    })();
+    return flushChain;
+  }
+
+  // 由 ui.js 的 showPanel('result') 调用。只处理正常单人（非教学/试走/双人/测试场景）。
+  function onResultShown() {
+    if (!config.enabled) return;
+    if (!api.configured) { updateResultStatusDom(); return; }
+    const game = S.game;
+    if (!game || S.versus.active || !game.ended || !game.resultShown) return;
+    if (game.demo || game.tutorial) return;
+    if (typeof S.inTutorial === 'function' && S.inTutorial()) return;
+    if (S.devScenario && S.devScenario.name) return;
+    if (lastSettledGame === game) { updateResultStatusDom(); return; }
+    lastSettledGame = game;
+    const score = Math.max(0, Math.floor(Number(game.farthest) || 0));
+    const startedAt = Number.isFinite(game.startedAt) ? game.startedAt : 0;
+    const endedAt = Number.isFinite(game.endTime) ? game.endTime : game.time;
+    const durationMs = Math.max(0, Math.round((endedAt - startedAt) * 1000));
+    const round = {roundId: newRoundId(), score, durationMs, gameVersion: GAME_VERSION, completedAt: Date.now()};
+    try { pendingStore.add(round); } catch {}
+    resultState.game = game;
+    resultState.roundId = round.roundId;
+    resultState.code = '';
+    resultState.rank = null;
+    resultState.status = identityStore.read() ? 'pending' : 'unregistered';
+    updateResultStatusDom();
+    if (identityStore.read()) void flushScores();
+  }
+
+  // ---------- 打开 / 关闭对话框（不改游戏状态） ----------
+  function focusable() {
+    return Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'))
+      .filter(node => !node.hidden && !node.closest('[hidden]'));
+  }
+
+  function onKeyDown(event) {
+    if (!state.open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const nodes = focusable();
+      if (!nodes.length) { event.preventDefault(); panel.focus(); return; }
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !panel.contains(active)) { event.preventDefault(); last.focus(); }
+      } else if (active === last || !panel.contains(active)) {
+        event.preventDefault(); first.focus();
+      }
+    }
+  }
+
+  function switchTab(tab) {
+    if (!TABS.includes(tab) || state.activeTab === tab) return;
+    state.activeTab = tab;
+    renderTabs();
+    renderList();
+    renderSelf();
+  }
+
+  function open(source, opener) {
+    if (!config.enabled || state.open) return false;
+    state.session++;
+    state.open = true;
+    state.source = source;
+    state.opener = opener || null;
+    state.identity = identityStore.read();
+    state.identityEpoch++;
+    state.boards = null;
+    state.boardsEpoch = -1;
+    state.weekKey = '';
+    state.boardState = 'idle';
+    state.boardError = '';
+    state.activeTab = 'all';
+    state.registering = false;
+    state.formError = '';
+    state.justRegistered = false;
+    state.boardAbort = null;
+    state.registerAbort = null;
+    if (inputEl) inputEl.value = '';
+    if (formMsg) formMsg.textContent = '';
+    layer.hidden = false;
+    document.body.classList.add('leaderboard-open');
+    renderAll();
+    const closeBtn = $('lbCloseBtn');
+    if (closeBtn) { try { closeBtn.focus({preventScroll: true}); } catch { closeBtn.focus(); } }
+    if (!api.configured) {
+      state.boardState = 'unconfigured';
+      renderAll();
+    } else {
+      void loadBoard();
+    }
+    return true;
+  }
+
+  function close() {
+    if (!state.open) return;
+    state.session++;
+    state.open = false;
+    if (state.boardAbort) { try { state.boardAbort.abort(); } catch {} state.boardAbort = null; }
+    if (state.registerAbort) { try { state.registerAbort.abort(); } catch {} state.registerAbort = null; }
+    state.registering = false;
+    layer.hidden = true;
+    document.body.classList.remove('leaderboard-open');
+    const opener = state.opener;
+    state.opener = null;
+    if (opener && document.contains(opener) && !opener.hidden) {
+      try { opener.focus({preventScroll: true}); } catch { try { opener.focus(); } catch {} }
+    }
+  }
+
+  async function handleSubmit(event) {
+    if (event) event.preventDefault();
+    if (state.registering) return;
+    if (!api.configured) {
+      state.formError = '排行榜服务尚未接通，暂时不能登记昵称';
+      renderForm();
+      return;
+    }
+    if (!inputEl) return;
+    const checked = validateNickname(inputEl.value);
+    if (!checked.ok) {
+      state.formError = checked.message;
+      renderForm();
+      try { inputEl.focus(); } catch {}
+      return;
+    }
+    const session = state.session;
+    state.registering = true;
+    state.formError = '';
+    renderForm();
+    const abort = new AbortController();
+    state.registerAbort = abort;
+    try {
+      const identity = await api.register(checked.nickname, {signal: abort.signal});
+      if (!isCurrent(session)) return;
+      state.registerAbort = null;
+      state.registering = false;
+      state.formError = '';
+      state.identity = identityStore.save(identity);
+      state.identityEpoch++;
+      state.justRegistered = true;
+      if (inputEl) inputEl.value = '';
+      if (resultState.roundId && resultState.game === S.game && resultState.status === 'unregistered') {
+        resultState.status = 'pending';
+        updateResultStatusDom();
+      }
+      renderAll();
+      void (async () => {
+        await flushScores(); // 先同步本机已有的待同步成绩（若有）
+        if (isCurrent(session)) void loadBoard(); // 再拉取带本人昵称与新名次的榜单
+      })();
+    } catch (error) {
+      if (!isCurrent(session)) return;
+      state.registerAbort = null;
+      state.registering = false;
+      if (error && error.code === 'aborted') { renderForm(); return; }
+      state.formError = registerErrorMessage(error);
+      renderForm();
+      // 输入框保留原内容并重新可编辑，玩家可修改后再次提交。
+      try { if (inputEl) inputEl.focus(); } catch {}
+    }
+  }
+
+  titleRankBtn.addEventListener('click', () => {
+    if (state.open) return;
+    if (!S.titleOpen || S.transition) return;
+    open('title', titleRankBtn);
+  });
+  resultRankBtn.addEventListener('click', () => {
+    if (state.open) return;
+    if (S.versus.active || S.panel !== 'result') return;
+    if (!S.game || !S.game.ended || !S.game.resultShown) return;
+    open('result', resultRankBtn);
+  });
+  $('lbCloseBtn').addEventListener('click', close);
+  layer.addEventListener('click', event => { if (event.target === layer) close(); });
+  if (retryBtn) retryBtn.addEventListener('click', () => { if (state.boardState !== 'loading') void loadBoard(); });
+  if (tabAll) tabAll.addEventListener('click', () => switchTab('all'));
+  if (tabWeek) tabWeek.addEventListener('click', () => switchTab('week'));
+  for (const button of [tabAll, tabWeek]) {
+    if (!button) continue;
+    button.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const next = state.activeTab === 'all' ? 'week' : 'all';
+      switchTab(next);
+      const target = next === 'all' ? tabAll : tabWeek;
+      if (target) target.focus();
+    });
+  }
+  if (formEl) formEl.addEventListener('submit', handleSubmit);
+  if (inputEl) inputEl.addEventListener('input', () => {
+    if (!state.formError) return;
+    state.formError = '';
+    renderForm();
+  });
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.open) close();
+  });
+
+  function snapshot() {
+    const identity = state.identity || identityStore.read();
+    const hasBoard = displayBoardsForIdentity();
+    const scope = state.boards ? state.boards[state.activeTab] : null;
+    return {
+      enabled: true, configured: !!api.configured, endpoint: api.endpoint || '', open: state.open, source: state.source,
+      boardState: state.boardState, boardError: state.boardError || null, activeTab: state.activeTab,
+      weekKey: state.weekKey || '',
+      entries: scope ? scope.entries.map(item => ({rank: item.rank, nickname: item.nickname, score: item.score})) : [],
+      self: hasBoard && scope && scope.self ? {rank: scope.self.rank, nickname: scope.self.nickname, score: scope.self.score} : null,
+      identity: identity ? {playerId: identity.playerId, nickname: identity.nickname} : null,
+      hasPending: pendingStore.list().length,
+      registering: state.registering,
+      formError: state.formError || '',
+      lastRound: resultState.roundId
+        ? {roundId: resultState.roundId, status: resultState.status, rank: resultState.rank, code: resultState.code || ''}
+        : null
+    };
+  }
+
+  return {enabled: true, configured: !!api.configured, isOpen: () => state.open, open, close, onResultShown, snapshot};
+}
+
+module.exports = { installLeaderboardUi, newRoundId, registerErrorMessage, boardErrorMessage };
+  };
+  __modules["leaderboard/index.js"] = function (module, exports, __require) {
+'use strict';
+// 排行榜模块入口：单独组装 config / api / storage / ui。
+// 游戏其它部分只通过 S.leaderboard.isOpen() 和结算回调与它打交道；
+// 这个模块初始化失败或接口不可用时，只隐藏排行入口，不会阻断游戏启动。
+const { readRuntimeConfig, resolveConfig } = __require("leaderboard/config.js");
+const { createApi } = __require("leaderboard/api.js");
+const { createIdentityStore, createPendingStore } = __require("leaderboard/storage.js");
+const { installLeaderboardUi } = __require("leaderboard/ui.js");
+
+function hide(id) {
+  const element = typeof document !== 'undefined' ? document.getElementById(id) : null;
+  if (element) element.hidden = true;
+}
+
+function disabledHandle() {
+  return Object.freeze({
+    enabled: false, configured: false, isOpen: () => false, open: () => false, close: () => {},
+    onResultShown: () => {}, snapshot: () => ({enabled: false, configured: false, open: false})
+  });
+}
+
+function installLeaderboard(S, options) {
+  const opts = options || {};
+  let config;
+  try { config = opts.config ? resolveConfig(opts.config) : readRuntimeConfig(); }
+  catch { config = resolveConfig(undefined); }
+  if (!config.enabled) {
+    for (const id of ['titleRankBtn', 'resultRankBtn', 'resultRankStatus']) hide(id);
+    S.leaderboard = disabledHandle();
+    return S.leaderboard;
+  }
+  try {
+    const api = createApi({endpoint: config.endpoint, timeoutMs: config.timeoutMs, fetchImpl: opts.fetchImpl});
+    const identityStore = createIdentityStore(opts.storage);
+    const pendingStore = createPendingStore(opts.storage);
+    const ui = installLeaderboardUi(S, {config, api, identityStore, pendingStore});
+    if (!ui) {
+      for (const id of ['titleRankBtn', 'resultRankBtn', 'resultRankStatus']) hide(id);
+      S.leaderboard = disabledHandle();
+      return S.leaderboard;
+    }
+    S.leaderboard = ui;
+    return ui;
+  } catch (error) {
+    try { console.warn('[leaderboard] 初始化失败，已隐藏排行入口：' + (error && error.message || error)); } catch {}
+    for (const id of ['titleRankBtn', 'resultRankBtn', 'resultRankStatus']) hide(id);
+    S.leaderboard = disabledHandle();
+    return S.leaderboard;
+  }
+}
+
+module.exports = { installLeaderboard };
   };
   __modules["diagnostics.js"] = function (module, exports, __require) {
 'use strict';
@@ -6457,6 +7509,7 @@ function installDiagnostics(S) {
         durationMs: PACE_V11_3.durationMs} : null;
     },
     get panel() { return S.panel; },
+    get leaderboard() { return S.leaderboard && typeof S.leaderboard.snapshot === 'function' ? S.leaderboard.snapshot() : null; },
     get title() {
       const rect = element => { const r = element.getBoundingClientRect();
         return {x: +r.x.toFixed(1), y: +r.y.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1),
@@ -6779,6 +7832,7 @@ const { installScene } = __require("render/scene.js");
 const { installAudio } = __require("audio.js");
 const { installLoading } = __require("loading.js");
 const { installUi } = __require("ui.js");
+const { installLeaderboard } = __require("leaderboard/index.js");
 const { installDiagnostics } = __require("diagnostics.js");
 const { installScenarios } = __require("dev-scenarios.js");
 const { clamp } = __require("core/util.js");
@@ -6791,6 +7845,7 @@ installScene(S);
 installAudio(S);
 installLoading(S);
 installUi(S);
+installLeaderboard(S);
 installDiagnostics(S);
 installScenarios(S);
 

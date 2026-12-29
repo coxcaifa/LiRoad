@@ -10,7 +10,7 @@
   <link rel="preload" as="image" href="assets/media/title-head.8547c9ad59.webp" fetchpriority="high">
   <link rel="preload" as="image" href="assets/media/title-lockup.51c08574e1.svg" fetchpriority="high">
   <link rel="preload" as="image" href="assets/media/li-down.1a8206cb80.webp">
-  <link rel="stylesheet" href="assets/css/app.31fe0ba7be.css">
+  <link rel="stylesheet" href="assets/css/app.1b45de86f2.css">
 </head>
 <body>
 
@@ -143,6 +143,8 @@
       <p id="resultText"></p>
       <p id="resultCause"></p>
       <button id="againBtn" type="button" class="action primary again">再来一局</button>
+      <button id="resultRankBtn" type="button" class="result-rank-btn" aria-haspopup="dialog">查看排行榜</button>
+      <p id="resultRankStatus" class="result-rank-status" role="status" aria-live="polite" hidden></p>
     </section>
     <section class="panel" id="versusResult" role="dialog" aria-labelledby="versusResultTitle" hidden>
       <div class="ceremony-kicker">限时 60 秒 · 本局结束</div>
@@ -174,6 +176,7 @@
       <i style="--x:79%;--y:24%;--d:-5.1s;--s:.5"></i>
     </div>
     <div id="titleMascotShadow" aria-hidden="true"></div>
+    <button id="titleRankBtn" class="title-rank" type="button" aria-haspopup="dialog"><svg class="title-rank-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="13" width="5" height="8" rx="1.4"></rect><rect x="9.5" y="8" width="5" height="13" rx="1.4"></rect><rect x="16" y="4" width="5" height="17" rx="1.4"></rect></svg><span>排行榜</span></button>
     <div id="titleActions" data-state="loading" aria-busy="true">
       <div id="titleLoading" aria-label="首页加载进度">
         <div id="loadingTitle" role="status" aria-live="polite" aria-atomic="true">
@@ -192,6 +195,9 @@
       <button id="versusBtn" type="button" disabled>双人模式</button>
     </div>
     <button id="reloadBtn" type="button" hidden>重新加载</button>
+    <button id="titleFullBtn" class="title-full" type="button" aria-label="全屏">
+      <canvas class="pixel" data-icon="expand" aria-hidden="true"></canvas>
+    </button>
     <button id="titleSoundBtn" class="raised title-sound" type="button" aria-label="关闭声音" aria-pressed="false">
       <canvas class="pixel" data-icon="sound" aria-hidden="true"></canvas>
     </button>
@@ -222,6 +228,41 @@
       <button id="readyBackBtn" class="ready-back" type="button">返回首页</button>
     </div>
   </div>
+  <div id="leaderboardLayer" hidden>
+    <section id="leaderboardPanel" class="lb-panel" role="dialog" aria-modal="true" aria-labelledby="lbTitle" aria-describedby="lbSubtitle" tabindex="-1">
+      <header class="lb-head">
+        <div class="lb-headings">
+          <h2 id="lbTitle">排行榜</h2>
+          <p id="lbSubtitle" class="lb-subtitle">每位玩家只保留最高步数</p>
+        </div>
+        <button id="lbCloseBtn" class="lb-close" type="button" aria-label="关闭排行榜">×</button>
+      </header>
+      <div class="lb-tabs" role="tablist" aria-label="榜单类型">
+        <button id="lbTabAll" class="lb-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="lbListRegion" tabindex="0">总榜</button>
+        <button id="lbTabWeek" class="lb-tab" type="button" role="tab" aria-selected="false" aria-controls="lbListRegion" tabindex="-1">周榜</button>
+      </div>
+      <div id="lbListRegion" class="lb-list-region" role="tabpanel" aria-labelledby="lbTabAll">
+        <p id="lbStatus" class="lb-status" role="status" aria-live="polite" hidden></p>
+        <button id="lbRetryBtn" class="lb-retry" type="button" hidden>重新加载</button>
+        <div id="lbColumns" class="lb-columns" aria-hidden="true" hidden><span>名次</span><span>昵称</span><span>步数</span></div>
+        <ol id="lbList" class="lb-list" aria-label="排行榜榜单"></ol>
+        <p id="lbEmpty" class="lb-empty" hidden>暂时还没有上榜成绩</p>
+      </div>
+      <section id="lbSelf" class="lb-self" aria-label="我的昵称" hidden>
+        <div class="lb-self-who"><span class="lb-self-kicker">我的昵称</span><strong id="lbSelfName"></strong></div>
+        <div class="lb-self-result"><span id="lbSelfRank"></span><span id="lbSelfScore"></span></div>
+      </section>
+      <form id="lbForm" class="lb-form" novalidate hidden>
+        <label class="lb-form-title" for="lbNickname">还没有登记昵称？</label>
+        <p class="lb-form-note">昵称全服唯一 · 登记只登记昵称，不会写入成绩</p>
+        <div class="lb-form-row">
+          <input id="lbNickname" class="lb-input" name="nickname" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="24" placeholder="2–10 个中文、英文或数字" aria-describedby="lbFormMsg">
+          <button id="lbRegisterBtn" class="lb-submit" type="submit">登记昵称</button>
+        </div>
+        <p id="lbFormMsg" class="lb-form-msg" role="alert" aria-live="assertive" hidden></p>
+      </form>
+    </section>
+  </div>
   <div id="wipe" hidden aria-hidden="true"></div>
   <script>
     // 主程序接手前的 HTML 外壳兜底：若脚本下载很慢或失败，4 秒后也显示慢网提示和可点的重新加载。
@@ -240,6 +281,6 @@
   </script>
   <script src="assets/data/art.cf567275db.js"></script>
   <script src="assets/data/motion.a7d2e0e1e2.js"></script>
-  <script src="assets/js/app.d291d9d3d2.js"></script>
+  <script src="assets/js/app.2a2400df1c.js"></script>
 </body>
 </html>

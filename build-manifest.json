@@ -106,9 +106,9 @@
     "assets/data/audio-record-break.afca1e6ab5.js": 181906,
     "assets/media/audio-rapids-sweep.073095520b.wav": 100844,
     "assets/data/audio-rapids-sweep.93587f3133.js": 134546,
-    "assets/fonts/liroad-ui.88ef22f940.woff2": 135568,
-    "assets/css/app.31fe0ba7be.css": 56069,
-    "assets/js/app.d291d9d3d2.js": 329357,
+    "assets/fonts/liroad-ui.52209bae66.woff2": 155784,
+    "assets/css/app.1b45de86f2.css": 68390,
+    "assets/js/app.2a2400df1c.js": 374625,
     "assets/data/art.cf567275db.js": 23392,
     "assets/data/motion.a7d2e0e1e2.js": 16467
   },
@@ -726,21 +726,21 @@
       "kind": "audio-fallback"
     },
     {
-      "path": "assets/fonts/liroad-ui.88ef22f940.woff2",
-      "bytes": 135568,
-      "sha256": "88ef22f940a17cbe634c55e647794b969969b66268d3e6537f3f4600f7be267b",
+      "path": "assets/fonts/liroad-ui.52209bae66.woff2",
+      "bytes": 155784,
+      "sha256": "52209bae66a55043d914f48c14389ac87fe8fdf977120643e43623b67b5480dd",
       "kind": "font"
     },
     {
-      "path": "assets/css/app.31fe0ba7be.css",
-      "bytes": 56069,
-      "sha256": "31fe0ba7bede9b5463fa65578b470fc08db5cbd9154538dbd59eba5eea844fe2",
+      "path": "assets/css/app.1b45de86f2.css",
+      "bytes": 68390,
+      "sha256": "1b45de86f2efc096698af3caa037f710e7b5324366e39f272313201917e45cee",
       "kind": "css"
     },
     {
-      "path": "assets/js/app.d291d9d3d2.js",
-      "bytes": 329357,
-      "sha256": "d291d9d3d218cc5806517ad99f123c9e82ee57c5bab618203f854ca6bfaf80e0",
+      "path": "assets/js/app.2a2400df1c.js",
+      "bytes": 374625,
+      "sha256": "2a2400df1cbda00cf109bc29fec70f0da7745d443b331cc8520621316f696636",
       "kind": "js"
     },
     {
@@ -766,13 +766,13 @@
       "assets/media/title-lockup.51c08574e1.svg",
       "assets/media/li-down.1a8206cb80.webp"
     ],
-    "font": "assets/fonts/liroad-ui.88ef22f940.woff2",
-    "fontCssUrl": "../fonts/liroad-ui.88ef22f940.woff2",
-    "fontBytes": 135568,
-    "htmlBytes": 13955,
-    "cssBytes": 56069,
-    "jsBytes": 329357,
-    "appModules": 23,
+    "font": "assets/fonts/liroad-ui.52209bae66.woff2",
+    "fontCssUrl": "../fonts/liroad-ui.52209bae66.woff2",
+    "fontBytes": 155784,
+    "htmlBytes": 17310,
+    "cssBytes": 68390,
+    "jsBytes": 374625,
+    "appModules": 29,
     "artDataBytes": 23392,
     "motionDataBytes": 16467
   }
