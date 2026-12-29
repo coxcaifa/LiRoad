@@ -1,6 +1,6 @@
 @font-face {
   font-family: "LiRoad UI";
-  src: url("../fonts/liroad-ui.2a14ac17e7.woff2") format("woff2");
+  src: url("../fonts/liroad-ui.88ef22f940.woff2") format("woff2");
   font-weight: 400 900;
   font-style: normal;
   font-display: swap;
@@ -176,11 +176,12 @@
     #titleHead { z-index: 1; }
     #titleLockup, #titleMascot { z-index: 2; }
     #titleActions {
-      position: absolute; z-index: 3; left: 50%; transform: translateX(-50%);
+      position: absolute; z-index: 3; left: 50%; top: 75.9%; transform: translateX(-50%);
       display: flex; align-items: stretch; justify-content: center;
       gap: calc(clamp(16px, 2.1vw, 36px) * var(--ui-scale)); white-space: nowrap;
+      --load-p: 0; --loading-car-w: calc(clamp(66px, 7.2vmin, 96px) * var(--ui-scale));
     }
-    #titleActions button {
+    #titleActions > button:not(#reloadBtn) {
       /* V15.1：1080p 215×72 → 约 300×100（+40%），720p 实测 300×100（≥260×88）；暖阳玩具镇立体按键。 */
       --tb-lip: #fffbe0; --tb-mid: #d89c3a; --tb-deep: #b87d2f;
       position: relative; display: inline-flex; align-items: center; justify-content: center;
@@ -201,7 +202,7 @@
       transition: transform .18s cubic-bezier(.2, 1.5, .4, 1), box-shadow .16s ease, filter .16s ease;
       cursor: pointer; touch-action: manipulation;
     }
-    #titleActions button::before { content: ""; flex: 0 0 auto; margin-right: .34em; }
+    #titleActions > button:not(#reloadBtn)::before { content: ""; flex: 0 0 auto; margin-right: .34em; }
     #startGameBtn::before {
       width: 0; height: 0; border-top: .33em solid transparent; border-bottom: .33em solid transparent;
       border-left: .5em solid #3f2e13; filter: drop-shadow(0 2px 0 #fff3b6cc);
@@ -223,8 +224,8 @@
         linear-gradient(135deg, #d9edfb 0%, #eef7fc 40%, #fff2df 58%, #fbd9b7 100%);
       text-shadow: 0 2px 0 #fffbeecc;
     }
-    #titleActions button:hover { filter: brightness(1.035); }
-    #titleActions button:active {
+    #titleActions > button:not(#reloadBtn):hover { filter: brightness(1.035); }
+    #titleActions > button:not(#reloadBtn):active {
       transform: translateY(calc(7px * var(--ui-scale)));
       box-shadow: 0 calc(1px * var(--ui-scale)) 0 var(--tb-lip),
         0 calc(3px * var(--ui-scale)) 0 var(--tb-mid),
@@ -236,10 +237,100 @@
     /* 窄屏均分宽度、绝不横向溢出（≤760px）；很矮的横屏（≤500px 高）另用略小的固定按钮，仍避开右侧小理。 */
     @media (max-width: 760px) {
       #titleActions { width: calc(100% - 16px); gap: 8px; }
-      #titleActions button { flex: 1 1 0; min-width: 0; padding: .44em .4em .48em; font-size: 24px; letter-spacing: .04em; }
+      #titleActions > button:not(#reloadBtn) { flex: 1 1 0; min-width: 0; padding: .44em .4em .48em; font-size: 24px; letter-spacing: .04em; }
     }
     @media (max-height: 500px) and (min-width: 761px) {
-      #titleActions button { min-width: calc(240px * var(--ui-scale)); min-height: calc(80px * var(--ui-scale)); padding: .38em 1.05em .42em; font-size: clamp(24px, 3.6vmin, 32px); }
+      #titleActions > button:not(#reloadBtn) { min-width: calc(240px * var(--ui-scale)); min-height: calc(80px * var(--ui-scale)); padding: .38em 1.05em .42em; font-size: clamp(24px, 3.6vmin, 32px); }
+    }
+    /* V15.2 首页加载：奶油色立体轨道 + 现有小汽车。加载期间两个模式按钮不可见、不可点。 */
+    #titleLoading {
+      position: absolute; left: 0; right: 0; top: 50%; z-index: 4;
+      transform: translateY(-50%); display: flex; flex-direction: column; align-items: center;
+      gap: calc(2px * var(--ui-scale)); width: 100%; pointer-events: none;
+      opacity: 1; visibility: visible;
+      transition: opacity .24s ease, transform .24s ease, visibility 0s linear 0s;
+    }
+    #titleActions[data-state="ready"] #titleLoading {
+      opacity: 0; visibility: hidden; transform: translateY(-50%) scale(.98);
+      transition: opacity .24s ease, transform .24s ease, visibility 0s linear .24s;
+    }
+    #titleActions[data-state="loading"] > #startGameBtn,
+    #titleActions[data-state="loading"] > #versusBtn { visibility: hidden; opacity: 0; pointer-events: none; }
+    #titleActions.buttons-enter > #startGameBtn,
+    #titleActions.buttons-enter > #versusBtn { animation: loadingButtonsIn .46s cubic-bezier(.2, 1.35, .4, 1); }
+    #loadingTitle { min-height: 1.2em; }
+    #loadingTitle span { display: block; white-space: nowrap; }
+    #loadingTitleNormal, #loadingTitleSlow {
+      font-size: calc(clamp(21px, 2.5vmin, 30px) * var(--ui-scale)); font-weight: 900;
+      letter-spacing: .045em; color: #163a40; text-shadow: 0 2px 0 #fff9d7, 0 0 14px #fff8d3cc;
+      line-height: 1.2;
+    }
+    #loadingGauge {
+      position: relative; display: flex; align-items: center; gap: calc(12px * var(--ui-scale));
+      width: 100%; padding-top: calc(var(--loading-car-w) * .44);
+    }
+    #loadingBar {
+      position: relative; flex: 1 1 auto; min-width: 0;
+      height: calc(clamp(32px, 3.7vmin, 42px) * var(--ui-scale));
+      border-radius: 999px; border: calc(2px * var(--ui-scale)) solid #fff6d0;
+      background: linear-gradient(180deg, #fff8da 0%, #f0d99b 100%);
+      box-shadow:
+        0 calc(4px * var(--ui-scale)) 0 #fff9d9,
+        0 calc(8px * var(--ui-scale)) 0 #d2a254,
+        0 calc(12px * var(--ui-scale)) 0 #b78242,
+        0 calc(18px * var(--ui-scale)) calc(23px * var(--ui-scale)) rgba(35, 55, 36, .32),
+        inset 0 calc(2px * var(--ui-scale)) 0 #fffef0;
+    }
+    #loadingBar::before {
+      content: ""; position: absolute; z-index: 0; inset: calc(4px * var(--ui-scale));
+      border-radius: 999px; background: linear-gradient(180deg, #8f8e69 0%, #bcaa78 100%);
+      box-shadow: inset 0 calc(2px * var(--ui-scale)) calc(4px * var(--ui-scale)) rgba(66, 58, 33, .38);
+    }
+    #loadingFill {
+      position: absolute; z-index: 1; top: calc(5px * var(--ui-scale)); bottom: calc(5px * var(--ui-scale));
+      left: calc(5px * var(--ui-scale)); right: calc(5px * var(--ui-scale));
+      border-radius: 999px; transform-origin: 0 50%; transform: scaleX(0); will-change: transform;
+      background:
+        radial-gradient(120% 140% at 18% 0%, #fffef4 0 14%, transparent 52%),
+        linear-gradient(180deg, #fffce9 0%, #ffe992 48%, #ffc752 100%);
+      box-shadow: inset 0 calc(2px * var(--ui-scale)) 0 #fffdf0cc,
+        inset 0 calc(-2px * var(--ui-scale)) 0 #dfa03488,
+        0 calc(1px * var(--ui-scale)) calc(2px * var(--ui-scale)) #8a6c2b55;
+    }
+    #loadingCar {
+      position: absolute; z-index: 2; display: block; pointer-events: none; user-select: none; -webkit-user-drag: none;
+      width: var(--loading-car-w); height: auto; opacity: 1;
+      left: calc(5px + (100% - var(--loading-car-w) - 10px) * var(--load-p, 0));
+      bottom: calc(100% - 9px * var(--ui-scale));
+      filter: drop-shadow(0 calc(3px * var(--ui-scale)) calc(2px * var(--ui-scale)) rgba(35, 51, 34, .38));
+      animation: loadingCarBob .86s ease-in-out infinite alternate; will-change: left, translate;
+    }
+    #loadingCar:not([src]) { opacity: 0; animation: none; }
+    #loadingPercent {
+      flex: 0 0 auto; min-width: 3.9em; text-align: right; font: 900 calc(clamp(21px, 2.6vmin, 32px) * var(--ui-scale))/1 "LiRoad UI", sans-serif;
+      color: #163a40; font-variant-numeric: tabular-nums; letter-spacing: -.01em;
+      text-shadow: 0 2px 0 #fff9d7, 0 0 12px #fff8d3cc;
+    }
+    #titleScreen #reloadBtn {
+      position: absolute; z-index: 6; left: 50%; top: calc(max(16px, env(safe-area-inset-top)) + 6px);
+      transform: translateX(-50%); min-width: auto; min-height: 0; width: auto;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: .5em 1.15em .56em; border: 2px solid #fff8dc; border-radius: 999px;
+      color: #25464d; font-size: calc(clamp(17px, 2vmin, 22px) * var(--ui-scale)); font-weight: 850;
+      letter-spacing: .04em; line-height: 1.1; white-space: nowrap; pointer-events: auto;
+      background: linear-gradient(180deg, #fffbe5, #ffe8a2);
+      box-shadow: 0 3px 0 #fff9da, 0 6px 0 #c89b4c, 0 10px 15px rgba(34, 59, 44, .28);
+    }
+    #titleScreen #reloadBtn:hover { filter: brightness(1.035); }
+    #titleScreen #reloadBtn:active { transform: translateX(-50%) translateY(3px); box-shadow: 0 1px 0 #fff9da, 0 3px 0 #c89b4c, 0 5px 9px rgba(34, 59, 44, .28); }
+    @keyframes loadingButtonsIn {
+      0% { opacity: 0; transform: translateY(9px) scale(.86); }
+      62% { opacity: 1; transform: translateY(-2px) scale(1.025); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes loadingCarBob {
+      from { translate: 0 0; rotate: -.8deg; }
+      to { translate: 0 calc(-2px * var(--ui-scale)); rotate: .8deg; }
     }
     /* V15.1 首页生命感：短跳落地+随高度变化的软影、大头轻摆、星光稀疏错峰；只动独立图层，不抖整屏/不拉伸/不挡点击。 */
     #titleMascot {
@@ -308,6 +399,8 @@
     @media (prefers-reduced-motion: reduce) {
       #titleMascot, #titleHead, #titleMascotShadow, #titleSparkles i { animation: none !important; }
       #titleSparkles i { opacity: .32; transform: scale(.8); }
+      #titleLoading { transition: none; }
+      #titleActions > button:not(#reloadBtn), #loadingCar { animation: none !important; }
     }
     #wipe { position: fixed; inset: 0; z-index: 60; pointer-events: none; overflow: hidden; }
     #wipe svg { display: block; width: 100%; height: 100%; }

@@ -106,11 +106,11 @@
     "assets/data/audio-record-break.afca1e6ab5.js": 181906,
     "assets/media/audio-rapids-sweep.073095520b.wav": 100844,
     "assets/data/audio-rapids-sweep.93587f3133.js": 134546,
-    "assets/fonts/liroad-ui.2a14ac17e7.woff2": 130172,
-    "assets/css/app.9cd5f2001f.css": 50263,
-    "assets/js/app.a8391b2cf4.js": 309264,
+    "assets/fonts/liroad-ui.88ef22f940.woff2": 135568,
+    "assets/css/app.31fe0ba7be.css": 56069,
+    "assets/js/app.d291d9d3d2.js": 329357,
     "assets/data/art.cf567275db.js": 23392,
-    "assets/data/motion.590aeb410b.js": 12733
+    "assets/data/motion.a7d2e0e1e2.js": 16467
   },
   "files": [
     {
@@ -726,21 +726,21 @@
       "kind": "audio-fallback"
     },
     {
-      "path": "assets/fonts/liroad-ui.2a14ac17e7.woff2",
-      "bytes": 130172,
-      "sha256": "2a14ac17e719c2e5767a64cc788ad8279d74d10e33cbef6f97322f61e14400ad",
+      "path": "assets/fonts/liroad-ui.88ef22f940.woff2",
+      "bytes": 135568,
+      "sha256": "88ef22f940a17cbe634c55e647794b969969b66268d3e6537f3f4600f7be267b",
       "kind": "font"
     },
     {
-      "path": "assets/css/app.9cd5f2001f.css",
-      "bytes": 50263,
-      "sha256": "9cd5f2001f68c222cb06440e592da3c01b9f08d4772d30ffe5e1173256baef4b",
+      "path": "assets/css/app.31fe0ba7be.css",
+      "bytes": 56069,
+      "sha256": "31fe0ba7bede9b5463fa65578b470fc08db5cbd9154538dbd59eba5eea844fe2",
       "kind": "css"
     },
     {
-      "path": "assets/js/app.a8391b2cf4.js",
-      "bytes": 309264,
-      "sha256": "a8391b2cf48c5acae0d443bd6e005344eb42f168aadb2a0b682e6b3233a98026",
+      "path": "assets/js/app.d291d9d3d2.js",
+      "bytes": 329357,
+      "sha256": "d291d9d3d218cc5806517ad99f123c9e82ee57c5bab618203f854ca6bfaf80e0",
       "kind": "js"
     },
     {
@@ -750,9 +750,9 @@
       "kind": "data"
     },
     {
-      "path": "assets/data/motion.590aeb410b.js",
-      "bytes": 12733,
-      "sha256": "590aeb410ba123ea07df226bf1e230a632170ba8cfcceada405539b09e310597",
+      "path": "assets/data/motion.a7d2e0e1e2.js",
+      "bytes": 16467,
+      "sha256": "a7d2e0e1e2a40a012c96753430c920ffbb29eca6b6657712c5050f723342eeeb",
       "kind": "data"
     }
   ],
@@ -766,14 +766,14 @@
       "assets/media/title-lockup.51c08574e1.svg",
       "assets/media/li-down.1a8206cb80.webp"
     ],
-    "font": "assets/fonts/liroad-ui.2a14ac17e7.woff2",
-    "fontCssUrl": "../fonts/liroad-ui.2a14ac17e7.woff2",
-    "fontBytes": 130172,
-    "htmlBytes": 12396,
-    "cssBytes": 50263,
-    "jsBytes": 309264,
-    "appModules": 22,
+    "font": "assets/fonts/liroad-ui.88ef22f940.woff2",
+    "fontCssUrl": "../fonts/liroad-ui.88ef22f940.woff2",
+    "fontBytes": 135568,
+    "htmlBytes": 13955,
+    "cssBytes": 56069,
+    "jsBytes": 329357,
+    "appModules": 23,
     "artDataBytes": 23392,
-    "motionDataBytes": 12733
+    "motionDataBytes": 16467
   }
 }

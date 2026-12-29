@@ -2670,7 +2670,9 @@ function installAssets(S) {
     'sprite:li-flat-side', 'sprite:li-flat-rear',
     'tile:asphalt', 'tile:grass', 'tile:curb', 'tile:walkway', 'tile:rail-bed', 'tile:rail-sleepers',
     'tile:rail-steel', 'tile:water-bank', 'tile:water-ripples', 'tile:water-surface', 'tile:water-rapids',
-    'motion:atlas', 'actor:sheepRush'
+    'motion:atlas', 'actor:sheepRush',
+    // V15.2 首页加载条的小汽车复用正式车辆贴图，和首页图一起最先加载。
+    'sprite:i6-blue-right'
   ]);
   S.artCoreEntries = S.artEntries.filter(([key]) => !ART_OPTIONAL_KEYS.has(key));
 
@@ -2690,23 +2692,41 @@ function installAssets(S) {
   }
   function loadArtEntry(entry, stage) {
     const [key, src] = entry;
-    if (S.artImages.has(key) || S.artFailures.has(key)) return Promise.resolve(true);
+    if (S.artImages.has(key)) return Promise.resolve(true);
+    if (S.artFailures.has(key)) return Promise.resolve(false);
     if (S.artState.has(key)) return S.artState.get(key);
     logLoad('art', key, stage || artStageOf(key));
-    let resolveDone;
-    const promise = new Promise(resolve => {
-      resolveDone = resolve;
-      const image = new Image();
-      image.decoding = 'async';
-      const finish = ok => {
-        if (ok) S.artImages.set(key, image); else S.artFailures.add(key);
-        checkArt();
-        updatePreparingLabel();
-        resolveDone(true);
-      };
-      image.onload = () => finish(true);
-      image.onerror = () => finish(false);
-      image.src = src;
+    const tracked = !!(S.boot && S.boot.items[key]);
+    const promise = S.loadRetryableImage(key, src, tracked ? {} : { attempts: 2 }).then(image => {
+      if (image) {
+        S.artImages.set(key, image);
+        // 复用首页 DOM：li-down 同时是吉祥物；i6-blue-right 是进度条上的小汽车。
+        if (key === 'sprite:li-down') {
+          const mascot = $('titleMascot');
+          if (mascot && mascot.src !== image.src) mascot.src = image.src;
+        } else if (key === 'sprite:i6-blue-right') {
+          const car = $('loadingCar');
+          if (car) car.src = image.src;
+        }
+      } else {
+        S.artFailures.add(key);
+        if (key === 'sprite:i6-blue-right') {
+          const car = $('loadingCar');
+          if (car) car.hidden = true;
+        }
+      }
+      checkArt();
+      if (S.loadingSettle && tracked) {
+        S.loadingSettle(key, !!image, { error: image ? null : 'image-failed' });
+      }
+      updatePreparingLabel();
+      return !!image;
+    }).catch(error => {
+      S.artFailures.add(key);
+      checkArt();
+      if (S.loadingSettle && tracked) S.loadingSettle(key, false, { error: String(error) });
+      updatePreparingLabel();
+      return false;
     });
     S.artState.set(key, promise);
     return promise;
@@ -4439,6 +4459,23 @@ const { ENGINE_AUDIO, engineGainAt } = __require("core/engine-audio.js");
 function installAudio(S) {
   const motion = S.motion;
   const audioPack = S.audioPack;
+  // 音频分级：BGM 最先发请求；high 是开局最常用的跳跃/预警/碰撞，other 随后，
+  // low 的破纪录两段仍等首次开局才加载。它们都不阻塞首页按钮，也不计入进度权重。
+  const AUDIO_TIERS = Object.freeze({
+    bgm: ['bgm'],
+    high: ['hop', 'rail-bell', 'train-pass', 'traffic-hit'],
+    other: ['ice-step', 'water-splash', 'police', 'truck-engine', 'pace-tick', 'sheep-baa', 'sheep-hit', 'rapids-sweep'],
+    low: ['record-line', 'record-break']
+  });
+  const AUDIO_TIER_BY_NAME = {};
+  for (const [tier, names] of Object.entries(AUDIO_TIERS)) for (const name of names) AUDIO_TIER_BY_NAME[name] = tier;
+  const audioStageOf = name => {
+    const tier = AUDIO_TIER_BY_NAME[name];
+    if (tier === 'bgm') return 'p2-bgm';
+    if (tier === 'high') return 'p2-urgent';
+    if (tier === 'other') return 'p3-other';
+    return 'p3-deferred';
+  };
 
   // ---- V11 音频：点击「开始游戏」解锁 AudioContext；8 段音频全部随离线页内嵌 ----
   // BGM 整段循环、较低增益铺底；铁路预警/过车时暂降约 4 dB；界面静音控制主增益。
@@ -4486,25 +4523,40 @@ function installAudio(S) {
     if (!entry) return Promise.resolve(null);
     if (!S.audioLoadLogged.has(name)) {
       S.audioLoadLogged.add(name);
-      S.logLoad('audio', name, name === 'bgm' ? 'first-bgm' : 'gameplay-audio');
+      S.logLoad('audio', name, audioStageOf(name));
     }
     const loading = (async () => {
       try {
-        let bytes = null;
-        if (location.protocol !== 'file:') {
+        if (location.protocol === 'file:') {
+          const packed = await loadAudioFallback(name);
+          return packed ? audioBytesFromBase64(packed) : null;
+        }
+        const tuning = (S.boot && S.boot.tuning) || {};
+        const attempts = Math.max(1, Number(tuning.audioAttempts) || 2);
+        const timeoutMs = Math.max(100, Number(tuning.audioTimeoutMs) || 12000);
+        const baseDelay = Math.max(0, Number(tuning.audioRetryDelayMs) || 350);
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+          const controller = typeof AbortController === 'function' ? new AbortController() : null;
+          const timer = setTimeout(() => { if (controller) controller.abort(); }, timeoutMs);
           try {
-            const response = await fetch(entry.src, priority === 'high' ? {priority: 'high'} : undefined);
-            if (response.ok === false) throw new Error('HTTP ' + response.status);
-            bytes = await response.arrayBuffer();
+            const init = controller ? { signal: controller.signal } : {};
+            if (priority === 'high') init.priority = 'high';
+            const response = await fetch(entry.src, init);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const bytes = await response.arrayBuffer();
+            clearTimeout(timer);
+            return bytes;
           } catch (networkError) {
-            bytes = null; // 取文件失败时改走离线兜底；正常 HTTP 请求不会走到这里。
+            clearTimeout(timer);
+            if (attempt < attempts) {
+              if (typeof S.logLoad === 'function') S.logLoad('retry', 'audio:' + name, 'network#' + attempt);
+              await new Promise(resolve => setTimeout(resolve, baseDelay * attempt));
+            }
           }
         }
-        if (!bytes) {
-          const packed = await loadAudioFallback(name);
-          if (packed) bytes = audioBytesFromBase64(packed);
-        }
-        return bytes;
+        // 重试用尽后仍保留原有离线兜底脚本；失败只影响声音，不阻塞首页或开局。
+        const packed = await loadAudioFallback(name);
+        return packed ? audioBytesFromBase64(packed) : null;
       } catch { return null; }
     })();
     audioBytesLoads.set(name, loading);
@@ -4567,7 +4619,6 @@ function installAudio(S) {
     }
     if (sound.buffers.has('bgm')) startBgm();
     else loadAudioBuffer('bgm').then(startBgm);
-    ensureStagedAudio();
   }
   // V15.1：浏览器自动播放被拦时，不进平台绕过；任何首次**可信**手势都尝试恢复（含首页空白、键盘）。
   // 监听用 capture + passive，不 preventDefault / stopPropagation，不影响按钮与游戏输入。
@@ -4606,24 +4657,19 @@ function installAudio(S) {
     });
     return sound.decoding;
   }
-  // 背景音乐先单独走完「下载 → 解码 → 起播（上下文尚锁时保持待命）」，其余音效随后并行补齐。
-  const COMMON_AUDIO = ['hop', 'ice-step', 'traffic-hit', 'water-splash', 'rail-bell', 'train-pass',
-    'police', 'truck-engine', 'pace-tick', 'sheep-baa', 'sheep-hit', 'rapids-sweep'];
+  // 兼容旧调用：只确保 BGM 与高频音效，不再把 12 段常用音效一起提前塞进首屏。
   let stagedAudioPromise = null;
   function ensureStagedAudio() {
     if (stagedAudioPromise) return stagedAudioPromise;
-    stagedAudioPromise = (async () => {
-      await loadAudioBuffer('bgm');
-      if (sound.buffers.has('bgm')) startBgm();
-      await Promise.all(COMMON_AUDIO.map(name => loadAudioBuffer(name)));
-      return true;
-    })();
+    stagedAudioPromise = Promise.all(['bgm', ...AUDIO_TIERS.high].map(name => loadAudioBuffer(name))).then(() => true);
     return stagedAudioPromise;
   }
   let deferredAudioPromise = null;
   function loadDeferredAudio() {
     if (deferredAudioPromise) return deferredAudioPromise;
-    deferredAudioPromise = Promise.all(['record-line', 'record-break'].map(name => loadAudioBuffer(name))).then(() => {
+    const afterBgm = typeof S.ensureBgmPriority === 'function' ? S.ensureBgmPriority() : S.bgmPriorityPromise;
+    deferredAudioPromise = Promise.resolve(afterBgm).then(() =>
+      Promise.all(['record-line', 'record-break'].map(name => loadAudioBuffer(name)))).then(() => {
       sound.decoded = Object.keys(S.audioPack).every(name => sound.buffers.has(name));
       return true;
     });
@@ -4637,32 +4683,6 @@ function installAudio(S) {
       if (S.ART_OPTIONAL_KEYS.has(entry[0])) S.loadArtEntry(entry, 'background');
     }
     loadDeferredAudio();
-  }
-  let assetsPipelineStarted = false;
-  let backgroundArtPromise = null;
-  function startStagedAssetLoading() {
-    if (assetsPipelineStarted) return backgroundArtPromise;
-    assetsPipelineStarted = true;
-    // 第一个发起的音频请求永远是循环 BGM；哪怕浏览器还不允许出声，也先把声音准备好并挂在待命态。
-    prefetchAudioBytes('bgm', 'high');
-    ensureStagedAudio();
-    backgroundArtPromise = (async () => {
-      await new Promise(resolve => {
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0));
-        else setTimeout(resolve, 0);
-      });
-      const opening = S.artEntries.filter(entry => S.OPENING_ART_KEYS.has(entry[0]) && !S.artImages.has(entry[0]) && !S.artFailures.has(entry[0]));
-      await Promise.all(opening.map(entry => S.loadArtEntry(entry, 'opening')));
-      const wipe = S.loadWipe();
-      const rest = S.artCoreEntries.filter(entry => !S.OPENING_ART_KEYS.has(entry[0]) && !S.artImages.has(entry[0]) && !S.artFailures.has(entry[0]));
-      await Promise.all(rest.map(entry => S.loadArtEntry(entry, 'gameplay')).concat([wipe.catch(() => false)]));
-      const background = S.artEntries.filter(entry => S.ART_OPTIONAL_KEYS.has(entry[0]) && entry[0] !== 'feedback:recordRibbon' &&
-        !S.artImages.has(entry[0]) && !S.artFailures.has(entry[0]));
-      for (const entry of background) S.loadArtEntry(entry, 'background');
-      drawLoadState();
-      return true;
-    })();
-    return backgroundArtPromise;
   }
   function drawLoadState() {
     // 状态只在诊断读取时汇总；此处无需额外 DOM，仅保留一个轻量钩子便于测试与后续埋点。
@@ -4949,7 +4969,7 @@ function installAudio(S) {
   S.sound = sound;
   Object.assign(S, {
     loadAudioFallback, audioBytesFromBase64, prefetchAudioBytes, ensureAudioContext, loadAudioBuffer, unlockAudio,
-    decodeAllAudio, ensureStagedAudio, loadDeferredAudio, ensureDeferredGameAssets, startStagedAssetLoading,
+    decodeAllAudio, ensureStagedAudio, loadDeferredAudio, ensureDeferredGameAssets, AUDIO_TIERS,
     drawLoadState, startBgm, duckBgm, playSound, syncSoundUi, toggleSound, syncAudioSuspension, stopPoliceSound,
     fadeOutPolice, visiblePoliceCars, visibleEngineVehicles, policeAudioTick, engineGainAt, railRowOnScreen, trainOnScreen,
     resetRoundAudio, audioTick
@@ -4957,6 +4977,423 @@ function installAudio(S) {
 }
 
 module.exports = { installAudio };
+  };
+  __modules["loading.js"] = function (module, exports, __require) {
+'use strict';
+// 首页启动加载：加权进度、按优先级持续调度、重试/无进展提示/手动重载与就绪闸门。
+// 按钮出现前必须完成：首页三张图 + 全部开局核心图 + 单人过场脚本（实际失败且重试用尽时按现有兜底继续）。
+// 音频、装饰不进入 progress 权重，也不会阻塞按钮出现；BGM 仍最先发起，其他声音按级别随后加载。
+const { $ } = __require("dom.js");
+
+const DEFAULT_TUNING = Object.freeze({
+  concurrency: 6,
+  imageAttempts: 3,
+  wipeAttempts: 3,
+  imageTimeoutMs: 8000,
+  wipeTimeoutMs: 8000,
+  retryDelayMs: 250,
+  slowAfterMs: 4000,
+  reloadAfterFailures: 2,
+  audioAttempts: 2,
+  audioTimeoutMs: 12000,
+  audioRetryDelayMs: 350
+});
+
+const EMPTY_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+
+function installLoading(S) {
+  const overrides = (typeof window !== 'undefined' && window.__LIROAD_LOADING_TUNING__) || {};
+  const tuning = Object.assign({}, DEFAULT_TUNING, overrides);
+  const weights = (S.motion && S.motion.loadingWeights) || {};
+  const boot = S.boot = {
+    state: 'loading', ready: false, startedAt: null, readyAt: null, readyLatencyMs: null,
+    totalWeight: 0, settledWeight: 0, target: 0, displayed: 0, percent: 0,
+    failedAttempts: 0, retries: 0, finalFailures: [], slow: false, slowSince: null,
+    lastProgressAt: null, reloadVisible: false, reloadClicks: 0, loaderHidden: false,
+    tuning, items: {}, order: [], titleSrc: {}
+  };
+  const actions = $('titleActions');
+  const loader = $('titleLoading');
+  const fill = $('loadingFill');
+  const bar = $('loadingBar');
+  const percent = $('loadingPercent');
+  const reloadBtn = $('reloadBtn');
+  const normalText = $('loadingTitleNormal');
+  const slowText = $('loadingTitleSlow');
+  let started = false, pipelinePromise = null, lastTickAt = 0, active = 0;
+  let bgmStartPromise = null;
+  const carKey = 'sprite:i6-blue-right';
+
+  const now = () => performance.now();
+
+  function startBgmAudio() {
+    if (bgmStartPromise) return bgmStartPromise;
+    // 首页四件（背景/头图/字标/小理）落定后才发 BGM 请求：先把带宽让给首页，BGM 仍是第一个音频。
+    S.prefetchAudioBytes('bgm', 'high');
+    bgmStartPromise = Promise.resolve(S.loadAudioBuffer('bgm'));
+    S.bgmPriorityPromise = bgmStartPromise;
+    return bgmStartPromise;
+  }
+
+  function register(key, phase) {
+    if (boot.items[key]) return;
+    const weight = Number(weights[key]);
+    if (!(weight > 0)) throw new Error('缺少加载权重：' + key);
+    boot.items[key] = {
+      key, phase, weight, status: 'pending', attempts: 0,
+      startedAt: null, settledAt: null, lastAttemptAt: null, lastError: null
+    };
+    boot.order.push(key);
+    boot.totalWeight += weight;
+  }
+
+  // 首页三图与开局核心图共同构成“完整首页 + 可开局”，过场脚本也要一起就绪。
+  register('title:background', 'home');
+  register('title:head', 'home');
+  register('title:lockup', 'home');
+  for (const [key] of S.artCoreEntries) register(key, S.artStageOf(key) === 'opening' ? 'home' : 'gameplay');
+  register('wipe', 'transition');
+
+  function setProgressVisual(value) {
+    const p = Math.max(0, Math.min(1, value));
+    boot.displayed = p;
+    const pct = boot.ready ? 100 : Math.min(99, Math.floor(p * 100 + 1e-7));
+    boot.percent = pct;
+    if (actions) actions.style.setProperty('--load-p', p.toFixed(4));
+    if (fill) fill.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+    if (percent) percent.textContent = pct + '%';
+    if (bar) {
+      bar.setAttribute('aria-valuenow', String(pct));
+      bar.setAttribute('aria-valuetext', '正在准备玩具小镇… ' + pct + '%');
+    }
+  }
+
+  function setSlow(slow) {
+    if (boot.slow === slow) return;
+    boot.slow = slow;
+    boot.slowSince = slow ? +now().toFixed(1) : null;
+    if (normalText) normalText.hidden = slow;
+    if (slowText) slowText.hidden = !slow;
+    if (typeof S.logLoad === 'function') S.logLoad('status', 'slow-hint', slow ? 'shown' : 'hidden');
+  }
+
+  function updateReloadVisibility() {
+    const visible = boot.finalFailures.length > 0 ||
+      (boot.failedAttempts >= tuning.reloadAfterFailures && !boot.ready);
+    boot.reloadVisible = !!visible;
+    if (reloadBtn) reloadBtn.hidden = !visible;
+  }
+
+  function attemptFailed(key, reason, attempt, willRetry) {
+    const item = boot.items[key];
+    if (!item) return;
+    item.lastError = reason;
+    boot.failedAttempts++;
+    if (willRetry) boot.retries++;
+    if (typeof S.logLoad === 'function') {
+      S.logLoad('retry', key, reason + '#' + attempt + (willRetry ? ' → retry' : ' final'));
+    }
+    updateReloadVisibility();
+  }
+
+  function loadingSettle(key, ok, info = {}) {
+    const item = boot.items[key];
+    if (!item || item.status === 'done' || item.status === 'failed') return;
+    item.status = ok ? 'done' : 'failed';
+    item.settledAt = +now().toFixed(1);
+    if (info.attempts) item.attempts = info.attempts;
+    if (info.error) item.lastError = info.error;
+    if (!ok) {
+      boot.finalFailures.push(key);
+      if (!item.lastError) item.lastError = 'failed';
+    }
+    let settled = 0;
+    let allSettled = true;
+    for (const keyName of boot.order) {
+      const state = boot.items[keyName].status;
+      if (state === 'done' || state === 'failed') settled += boot.items[keyName].weight;
+      else allSettled = false;
+    }
+    boot.settledWeight = settled;
+    const target = boot.totalWeight ? Math.min(1, settled / boot.totalWeight) : 1;
+    if (target > boot.target) {
+      boot.target = target;
+      boot.lastProgressAt = now();
+      if (boot.slow) setSlow(false);
+    }
+    if (typeof S.logLoad === 'function') S.logLoad('settled', key, ok ? 'done' : 'failed');
+    if (!boot.homeSettled) {
+      const homeKeys = ['title:background', 'title:head', 'title:lockup', 'sprite:li-down'];
+      if (homeKeys.every(homeKey => {
+        const status = boot.items[homeKey].status;
+        return status === 'done' || status === 'failed';
+      })) {
+        boot.homeSettled = true;
+        boot.homeSettledAt = +now().toFixed(1);
+        startBgmAudio();
+      }
+    }
+    updateReloadVisibility();
+    if (allSettled) maybeFinish();
+  }
+
+  function maybeFinish() {
+    if (boot.ready) return;
+    if (!boot.order.every(key => {
+      const status = boot.items[key].status;
+      return status === 'done' || status === 'failed';
+    })) return;
+    if (S.artMode === 'loading') return;
+    finishReady();
+  }
+
+  function finishReady() {
+    if (boot.ready) return;
+    boot.ready = true;
+    boot.state = 'ready';
+    boot.readyAt = +now().toFixed(1);
+    boot.readyLatencyMs = +(boot.readyAt - (boot.startedAt || boot.readyAt)).toFixed(1);
+    boot.target = 1;
+    startBgmAudio();
+    setSlow(false);
+    setProgressVisual(1);
+    if (actions) {
+      actions.dataset.state = 'ready';
+      actions.setAttribute('aria-busy', 'false');
+      actions.classList.add('buttons-enter');
+      setTimeout(() => actions.classList.remove('buttons-enter'), 650);
+    }
+    for (const id of ['startGameBtn', 'versusBtn']) {
+      const button = $(id);
+      if (button) button.disabled = false;
+    }
+    if (loader) loader.setAttribute('aria-hidden', 'true');
+    updateReloadVisibility();
+    const headSrc = boot.titleSrc['title:head'] || S.motion.title.head.src;
+    const lockupSrc = boot.titleSrc['title:lockup'] || S.motion.title.lockup.src;
+    const resultLogo = $('resultLogo'), resultHead = $('resultHead'), recordMascot = $('recordMascot');
+    if (resultLogo) resultLogo.src = lockupSrc;
+    if (resultHead) resultHead.src = headSrc;
+    if (recordMascot) recordMascot.src = headSrc;
+    if (typeof S.logLoad === 'function') S.logLoad('ready', 'title', 'ready');
+    document.documentElement.dataset.liroadBoot = 'ready';
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      if (loader) loader.hidden = true;
+      boot.loaderHidden = true;
+    }, reduced ? 0 : 300);
+  }
+
+  function retryUrl(src, attempt) {
+    if (attempt <= 1 || location.protocol === 'file:') return src;
+    return src + (src.includes('?') ? '&' : '?') + 'liroadRetry=' + attempt;
+  }
+
+  function loadRetryableImage(key, src, options = {}) {
+    const tracked = !!boot.items[key];
+    const attempts = Math.max(1, Number(options.attempts ?? (tracked ? tuning.imageAttempts : 2)));
+    const timeoutMs = Math.max(50, Number(options.timeoutMs ?? tuning.imageTimeoutMs));
+    return new Promise(resolve => {
+      let attempt = 0;
+      const run = () => {
+        attempt++;
+        const item = boot.items[key];
+        if (item) {
+          item.status = attempt === 1 ? 'loading' : 'retrying';
+          item.attempts = attempt;
+          if (!item.startedAt) item.startedAt = +now().toFixed(1);
+          item.lastAttemptAt = +now().toFixed(1);
+        }
+        const image = new Image();
+        image.decoding = 'async';
+        let done = false;
+        const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+        const finish = (ok, reason) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          image.onload = null;
+          image.onerror = null;
+          if (ok) { resolve(image); return; }
+          try { image.src = EMPTY_IMAGE; } catch {}
+          if (item) attemptFailed(key, reason, attempt, attempt < attempts);
+          if (attempt < attempts) {
+            setTimeout(run, Math.max(0, tuning.retryDelayMs * attempt));
+          } else {
+            resolve(null);
+          }
+        };
+        image.onload = () => finish(true, 'ok');
+        image.onerror = () => finish(false, 'network');
+        image.src = retryUrl(src, attempt);
+      };
+      run();
+    });
+  }
+
+  function loadTitleImage(key, elementId, src) {
+    if (typeof S.logLoad === 'function') S.logLoad('art', key, 'title');
+    return loadRetryableImage(key, src).then(image => {
+      if (!image) {
+        loadingSettle(key, false, { error: 'image-failed' });
+        return false;
+      }
+      const element = $(elementId);
+      if (!element) {
+        loadingSettle(key, false, { error: 'missing-element' });
+        return false;
+      }
+      boot.titleSrc[key] = image.src;
+      return new Promise(resolve => {
+        let done = false;
+        const timer = setTimeout(() => finish(false), Math.max(1000, tuning.imageTimeoutMs));
+        const finish = ok => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          element.onload = null;
+          element.onerror = null;
+          loadingSettle(key, ok, { error: ok ? null : 'dom-image-failed' });
+          resolve(ok);
+        };
+        element.onload = () => finish(true);
+        element.onerror = () => finish(false);
+        if (element.complete && element.naturalWidth > 0 && element.src === image.src) finish(true);
+        else element.src = image.src;
+      });
+    });
+  }
+
+  function updateLoadingUi(timestamp) {
+    if (boot.ready) return;
+    const t = typeof timestamp === 'number' ? timestamp : now();
+    if (boot.target > boot.displayed) {
+      const dt = lastTickAt ? Math.min(250, Math.max(0, t - lastTickAt)) : 16;
+      const next = boot.displayed + (boot.target - boot.displayed) * (1 - Math.exp(-dt / 90));
+      setProgressVisual(boot.target - next < 0.0015 ? boot.target : next);
+    }
+    lastTickAt = t;
+    const slow = !!boot.lastProgressAt && now() - boot.lastProgressAt >= tuning.slowAfterMs;
+    if (slow !== boot.slow) setSlow(slow);
+  }
+
+  function handleReload() {
+    boot.reloadClicks++;
+    if (typeof S.logLoad === 'function') S.logLoad('reload', 'manual', 'requested');
+    location.reload();
+  }
+
+  if (actions) {
+    actions.dataset.state = 'loading';
+    actions.setAttribute('aria-busy', 'true');
+    actions.style.setProperty('--load-p', '0');
+  }
+  for (const id of ['startGameBtn', 'versusBtn']) {
+    const button = $(id);
+    if (button) button.disabled = true;
+  }
+  if (loader) loader.hidden = false;
+  if (reloadBtn) {
+    reloadBtn.hidden = true;
+    reloadBtn.onclick = handleReload;
+  }
+  if (normalText) normalText.hidden = false;
+  if (slowText) slowText.hidden = true;
+  boot.lastProgressAt = now();
+  setProgressVisual(0);
+
+  function jobPriorityForArt(key) {
+    // P0 只放完整首页必需的四件与进度条小汽车；其余核心图排 P1，有空槽立即开始（不设整批等待）。
+    return key === 'sprite:li-down' || key === carKey ? 0 : 1;
+  }
+
+  S.startStagedAssetLoading = function startStagedAssetLoading() {
+    if (started) return pipelinePromise;
+    started = true;
+    S.assetsPipelineStarted = true;
+    boot.startedAt = +now().toFixed(1);
+    boot.lastProgressAt = now();
+
+    const jobs = [];
+    let serial = 0;
+    const add = (priority, order, label, run) => jobs.push({ priority, order, seq: serial++, label, run });
+
+    add(0, 0, 'title:background', () => loadTitleImage('title:background', 'titleBg', S.motion.title.background.src));
+    add(0, 1, 'title:head', () => loadTitleImage('title:head', 'titleHead', S.motion.title.head.src));
+    add(0, 2, 'title:lockup', () => loadTitleImage('title:lockup', 'titleLockup', S.motion.title.lockup.src));
+
+    const core = S.artCoreEntries.slice();
+    const homeRank = key => key === 'sprite:li-down' ? 0 : (key === carKey ? 1 : 10);
+    core.sort((a, b) => {
+      const pa = jobPriorityForArt(a[0]), pb = jobPriorityForArt(b[0]);
+      if (pa !== pb) return pa - pb;
+      if (pa === 0) return homeRank(a[0]) - homeRank(b[0]);
+      return 0;
+    });
+    for (let index = 0; index < core.length; index++) {
+      const entry = core[index];
+      const priority = jobPriorityForArt(entry[0]);
+      add(priority, 20 + index, entry[0], () => S.loadArtEntry(entry, S.artStageOf(entry[0])));
+    }
+
+    add(1, 0, 'wipe', async () => {
+      if (typeof S.logLoad === 'function') S.logLoad('art', 'wipe', 'transition');
+      const ok = await S.loadWipe();
+      loadingSettle('wipe', !!ok, { error: ok ? null : 'wipe-failed' });
+      return ok;
+    });
+
+    const audioHigh = (S.AUDIO_TIERS && S.AUDIO_TIERS.high) || [];
+    for (const name of audioHigh) add(2, serial, 'audio:' + name, async () => {
+      await startBgmAudio(); // 等 BGM 先完成再开其他音效，守住 BGM 的优先位。
+      return S.loadAudioBuffer(name);
+    });
+
+    // P3：装饰图、其余常用音效之后才排队；它们与进度、可点时刻无关。
+    const optionalArt = S.artEntries.filter(([key]) => S.ART_OPTIONAL_KEYS.has(key) && key !== 'feedback:recordRibbon');
+    for (const entry of optionalArt) add(3, serial, entry[0], () => S.loadArtEntry(entry, 'background'));
+    const audioOther = (S.AUDIO_TIERS && S.AUDIO_TIERS.other) || [];
+    for (const name of audioOther) add(3, serial, 'audio:' + name, async () => {
+      await startBgmAudio();
+      return S.loadAudioBuffer(name);
+    });
+
+    jobs.sort((a, b) => a.priority - b.priority || a.order - b.order || a.seq - b.seq);
+    let cursor = 0;
+    pipelinePromise = new Promise(resolveAll => {
+      const pump = () => {
+        while (active < tuning.concurrency && cursor < jobs.length) {
+          const job = jobs[cursor++];
+          active++;
+          Promise.resolve().then(job.run).catch(error => {
+            if (boot.items[job.label]) loadingSettle(job.label, false, { error: String(error) });
+            if (typeof S.logLoad === 'function') S.logLoad('error', job.label, String(error));
+          }).finally(() => {
+            active--;
+            pump();
+          });
+        }
+        if (cursor >= jobs.length && active === 0) {
+          boot.queueDone = true;
+          resolveAll(true);
+        }
+      };
+      pump();
+    });
+    return pipelinePromise;
+  };
+
+  S.loadingSettle = loadingSettle;
+  S.loadingAttemptFailed = attemptFailed;
+  S.loadRetryableImage = loadRetryableImage;
+  S.retryUrl = retryUrl;
+  S.updateLoadingUi = updateLoadingUi;
+  S.bootMaybeFinish = maybeFinish;
+  S.bootTuning = tuning;
+  S.ensureBgmPriority = startBgmAudio;
+}
+
+module.exports = { installLoading, DEFAULT_TUNING };
   };
   __modules["ui.js"] = function (module, exports, __require) {
 'use strict';
@@ -5032,18 +5469,54 @@ function installUi(S) {
       return Promise.resolve(!!S.wipeSvg);
     }
     if (S.wipeLoadPromise) return S.wipeLoadPromise;
+    const target = S.motion.title.roundWipe.svg.scriptSrc;
+    if (!target) {
+      S.wipeLoadPromise = Promise.resolve(false);
+      return S.wipeLoadPromise;
+    }
+    const tuning = (S.boot && S.boot.tuning) || {};
+    const attempts = Math.max(1, Number(tuning.wipeAttempts) || 3);
+    const timeoutMs = Math.max(50, Number(tuning.wipeTimeoutMs) || 8000);
+    const baseDelay = Math.max(0, Number(tuning.retryDelayMs) || 250);
     S.wipeLoadPromise = new Promise(resolve => {
-      const target = S.motion.title.roundWipe.svg.scriptSrc;
-      if (!target) { resolve(false); return; }
-      const script = document.createElement('script');
-      script.src = target;
-      script.onload = () => {
-        installWipeMarkup(window.__LIROAD_WIPE_SVG__ || '');
-        try { delete window.__LIROAD_WIPE_SVG__; } catch {}
-        resolve(!!S.wipeSvg);
+      let attempt = 0;
+      const run = () => {
+        attempt++;
+        const item = S.boot && S.boot.items && S.boot.items.wipe;
+        if (item) {
+          item.status = attempt === 1 ? 'loading' : 'retrying';
+          item.attempts = attempt;
+          if (!item.startedAt) item.startedAt = +performance.now().toFixed(1);
+          item.lastAttemptAt = +performance.now().toFixed(1);
+        }
+        const script = document.createElement('script');
+        let done = false;
+        const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+        const finish = (ok, reason) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          script.onload = null;
+          script.onerror = null;
+          if (ok) { resolve(true); return; }
+          script.remove();
+          if (item && typeof S.loadingAttemptFailed === 'function') {
+            S.loadingAttemptFailed('wipe', reason, attempt, attempt < attempts);
+          }
+          if (attempt < attempts) setTimeout(run, Math.max(0, baseDelay * attempt));
+          else resolve(false);
+        };
+        script.onload = () => {
+          installWipeMarkup(window.__LIROAD_WIPE_SVG__ || '');
+          try { delete window.__LIROAD_WIPE_SVG__; } catch {}
+          if (S.wipeSvg) finish(true, 'ok');
+          else finish(false, 'empty');
+        };
+        script.onerror = () => finish(false, 'network');
+        script.src = typeof S.retryUrl === 'function' ? S.retryUrl(target, attempt) : target;
+        document.head.appendChild(script);
       };
-      script.onerror = () => { S.wipeLoadPromise = null; resolve(false); };
-      document.head.appendChild(script);
+      run();
     });
     return S.wipeLoadPromise;
   }
@@ -5057,8 +5530,6 @@ function installUi(S) {
     $('titleHead').src = S.motion.title.head.src;
     $('titleLockup').src = S.motion.title.lockup.src;
     $('titleMascot').src = S.art.sprites['li-down'].src;
-    $('resultLogo').src = S.motion.title.lockup.src;
-    $('resultHead').src = S.motion.title.head.src;
     initRecordUi();
     initVersusUi();
     S.syncSoundUi();
@@ -5173,33 +5644,13 @@ function installUi(S) {
     }
   }
   function startFromTitle() {
-    S.unlockAudio();
     if (S.transition || !S.titleOpen || S.startPreparing) return;
+    if (S.boot && !S.boot.ready) return;
+    if (S.artMode === 'loading') return;
+    S.unlockAudio();
     const action = S.tutorialDone ? 'new' : 'tutorial';
-    const needsArt = S.artMode === 'loading';
-    const needsWipe = !S.wipeSvg;
-    if (!needsArt && !needsWipe) { beginSceneTransition(action); return; }
-    S.startPreparing = true;
-    const button = $('startGameBtn');
-    const versusButton = $('versusBtn');
-    button.disabled = true;
-    if (versusButton) versusButton.disabled = true;
-    button.setAttribute('aria-busy', 'true');
-    button.textContent = needsArt ? '准备场景…' : '准备过场…';
-    Promise.all([needsArt ? S.ensureGameArt() : true, needsWipe ? loadWipe() : true]).then(() => {
-      S.startPreparing = false;
-      button.disabled = false;
-      if (versusButton) versusButton.disabled = false;
-      button.removeAttribute('aria-busy');
-      button.textContent = '开始游戏';
-      if (!S.transition && S.titleOpen) beginSceneTransition(action);
-    }).catch(() => {
-      S.startPreparing = false;
-      button.disabled = false;
-      if (versusButton) versusButton.disabled = false;
-      button.removeAttribute('aria-busy');
-      button.textContent = '开始游戏';
-    });
+    // 按钮只在所有开局门槛资源 settled 且 artMode/过场就绪后出现；点击时不再触发任何网络等待。
+    beginSceneTransition(action);
   }
   $('startGameBtn').onclick = startFromTitle;
   function updateVersusReadyUi() {
@@ -5217,8 +5668,10 @@ function installUi(S) {
         : (S.versus.ready[1] ? '玩家二已就绪，等待玩家一' : '双方都准备好后开始'));
   }
   function enterVersusReady() {
-    S.unlockAudio();
     if (S.startPreparing || S.transition) return;
+    if (S.boot && !S.boot.ready) return;
+    if (S.artMode === 'loading') return;
+    S.unlockAudio();
     if (S.versus.readyTimer) clearTimeout(S.versus.readyTimer);
     S.versus.readyTimer = null;
     S.versus.active = true;
@@ -5445,7 +5898,7 @@ function installUi(S) {
   }
   function initRecordUi() {
     // 庆祝头图沿用开场 loading 过的 motion.title.head（768×676 透明小理/理想同学头图）。
-    $('recordMascot').src = S.motion.title.head.src;
+    // 实际 src 由 loading.finishReady 在首页就绪后设置，避免首屏重复请求同一张大头图。
   }
   function showRecordCelebration() {
     const record = S.game && S.game.record;
@@ -5790,13 +6243,24 @@ function installDiagnostics(S) {
     },
     get loading() {
       const order = S.loadLog.map(item => ({...item}));
-      return {started: S.assetsPipelineStarted, log: order,
+      const boot = S.boot ? {
+        state: S.boot.state, ready: S.boot.ready, startedAt: S.boot.startedAt, readyAt: S.boot.readyAt,
+        readyLatencyMs: S.boot.readyLatencyMs, totalWeight: S.boot.totalWeight, settledWeight: S.boot.settledWeight,
+        target: +S.boot.target.toFixed(4), displayed: +S.boot.displayed.toFixed(4), percent: S.boot.percent,
+        failedAttempts: S.boot.failedAttempts, retries: S.boot.retries,
+        finalFailures: S.boot.finalFailures.slice(), slow: S.boot.slow, slowSince: S.boot.slowSince,
+        lastProgressAt: S.boot.lastProgressAt, reloadVisible: S.boot.reloadVisible, reloadClicks: S.boot.reloadClicks,
+        loaderHidden: S.boot.loaderHidden, queueDone: !!S.boot.queueDone, tuning: {...S.boot.tuning},
+        items: Object.fromEntries(S.boot.order.map(key => [key, {...S.boot.items[key]}]))
+      } : null;
+      return {started: !!S.assetsPipelineStarted, log: order,
         audioStartOrder: order.filter(item => item.kind === 'audio').map(item => item.name),
         firstLoad: order.length ? order[0] : null,
         firstAudio: order.find(item => item.kind === 'audio') || null,
         audioBytesStarted: [...S.sound.loading.keys()], audioBuffers: [...S.sound.buffers.keys()],
         decoded: S.sound.decoded, bgmStarted: S.sound.bgmStarted,
-        stage: S.artMode === 'loading' ? 'core' : (S.artMode === 'v5' ? 'playable' : S.artMode)};
+        stage: S.artMode === 'loading' ? 'core' : (S.artMode === 'v5' ? 'playable' : S.artMode),
+        audioTiers: S.AUDIO_TIERS || null, boot};
     },
     get streetscape() { return Array.from(S.seenParkTypes).sort(); },
     get mapCode() { return mapCode(); },
@@ -5999,7 +6463,20 @@ function installDiagnostics(S) {
           top: +r.top.toFixed(1), bottom: +r.bottom.toFixed(1), left: +r.left.toFixed(1), right: +r.right.toFixed(1)}; };
       const lockup = rect($('titleLockup')), button = rect($('startGameBtn'));
       const versusButton = rect($('versusBtn')), actions = rect($('titleActions'));
-      return {open: S.titleOpen, completed: S.tutorialDone, background: rect($('titleBg')), head: rect($('titleHead')),
+      const loadingEl = $('titleLoading');
+      const loadingStyle = loadingEl ? getComputedStyle(loadingEl) : null;
+      const startBtn = $('startGameBtn'), versusBtn = $('versusBtn');
+      return {open: S.titleOpen, completed: S.tutorialDone, ready: !!(S.boot && S.boot.ready),
+        loading: !!(S.boot && !S.boot.ready), loadingVisible: !!(loadingEl && !loadingEl.hidden && loadingStyle &&
+          loadingStyle.visibility !== 'hidden' && Number(loadingStyle.opacity) > 0.01),
+        loadingText: $('loadingTitle') ? (($('loadingTitleSlow') && !$('loadingTitleSlow').hidden)
+          ? $('loadingTitleSlow').textContent : ($('loadingTitleNormal') ? $('loadingTitleNormal').textContent : '')) : '',
+        progressText: $('loadingPercent') ? $('loadingPercent').textContent : '',
+        progressNow: $('loadingBar') ? $('loadingBar').getAttribute('aria-valuenow') : null,
+        progressValue: S.boot ? S.boot.displayed : null,
+        buttonDisabled: !!(startBtn && startBtn.disabled), versusDisabled: !!(versusBtn && versusBtn.disabled),
+        buttonVisibility: startBtn ? getComputedStyle(startBtn).visibility : null,
+        background: rect($('titleBg')), head: rect($('titleHead')),
         lockup, mascot: rect($('titleMascot')), button, versusButton, actions, gapPx: +(button.top - lockup.bottom).toFixed(2),
         buttonLabel: $('startGameBtn').textContent, versusLabel: $('versusBtn').textContent, stage: rect($('titleScreen')),
         backgroundFit: getComputedStyle($('titleBg')).objectFit};
@@ -6300,6 +6777,7 @@ const { installView } = __require("render/view.js");
 const { installAssets } = __require("render/assets.js");
 const { installScene } = __require("render/scene.js");
 const { installAudio } = __require("audio.js");
+const { installLoading } = __require("loading.js");
 const { installUi } = __require("ui.js");
 const { installDiagnostics } = __require("diagnostics.js");
 const { installScenarios } = __require("dev-scenarios.js");
@@ -6311,6 +6789,7 @@ installView(S);
 installAssets(S);
 installScene(S);
 installAudio(S);
+installLoading(S);
 installUi(S);
 installDiagnostics(S);
 installScenarios(S);
@@ -6348,6 +6827,7 @@ function advanceClock(timestamp) {
 }
 
 function frame(timestamp) {
+  S.updateLoadingUi(timestamp);
   S.advanceTransition(timestamp);
   const delta = advanceClock(timestamp);
   S.syncRecordCelebration();
