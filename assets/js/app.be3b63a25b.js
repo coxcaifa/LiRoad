@@ -6840,12 +6840,22 @@ function parseBoardFile(payload, scope, label) {
     throw new BoardFetchError('bad_response', label + ' 榜单数据格式错误');
   }
   if (payload.scope !== scope) throw new BoardFetchError('bad_response', label + ' 榜单范围不符');
-  if (typeof payload.weekKey !== 'string' || !WEEK_KEY.test(payload.weekKey)) {
-    throw new BoardFetchError('bad_response', label + ' 榜单缺少周键');
+  // 只有周榜需要 weekKey；总榜 all.json 按发布格式没有 weekKey（允许缺失，出现则必须合法）。
+  let weekKey = '';
+  if (scope === 'week') {
+    if (typeof payload.weekKey !== 'string' || !WEEK_KEY.test(payload.weekKey)) {
+      throw new BoardFetchError('bad_response', label + ' 榜单缺少周键');
+    }
+    weekKey = payload.weekKey;
+  } else if (payload.weekKey !== undefined && payload.weekKey !== '') {
+    if (typeof payload.weekKey !== 'string' || !WEEK_KEY.test(payload.weekKey)) {
+      throw new BoardFetchError('bad_response', label + ' 榜单周键格式错误');
+    }
+    weekKey = payload.weekKey;
   }
   return {
     scope,
-    weekKey: payload.weekKey,
+    weekKey,
     generatedAt: typeof payload.generatedAt === 'string' ? payload.generatedAt : '',
     publishedAt: typeof payload.publishedAt === 'string' ? payload.publishedAt : '',
     entries: parseEntries(payload.entries, label)

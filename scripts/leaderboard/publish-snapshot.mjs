@@ -14,6 +14,25 @@ if (!Number.isFinite(now.getTime())) {
   process.exit(1);
 }
 
+// --min-interval <分钟>：仅用于 repository_dispatch 接收 workflow 的兜底触发。
+// 距上次真正发布不足指定分钟时不动已发布文件，把待发布快照留给每 30 分钟的定时合并。
+// 定时/手动 workflow 不传此参数，按内容变化直接发布；首次发布（没有已发布文件）不受限。
+let minIntervalMinutes = 0;
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--min-interval') {
+    const value = Number(argv[++i]);
+    if (!Number.isFinite(value) || value < 0) {
+      console.error('[publish-snapshot] --min-interval 需要非负数字（分钟）');
+      process.exit(1);
+    }
+    minIntervalMinutes = value;
+  } else {
+    console.error('[publish-snapshot] 不认识的参数：' + argv[i]);
+    process.exit(1);
+  }
+}
+
 function readJson(relative) {
   const file = path.join(root, ...relative.split('/'));
   if (!fs.existsSync(file)) return null;
@@ -44,6 +63,17 @@ catch (error) {
 if (!plan.allChanged && !plan.weekChanged) {
   console.log('[publish-snapshot] 公共排行榜没有变化，不更新（周键 ' + plan.weekKey + '）');
   process.exit(0);
+}
+if (minIntervalMinutes > 0 && existing.all && existing.week) {
+  const publishedTimes = [existing.all.publishedAt, existing.week.publishedAt]
+    .map(value => typeof value === 'string' ? Date.parse(value) : NaN)
+    .filter(value => Number.isFinite(value));
+  const lastPublished = publishedTimes.length ? Math.max(...publishedTimes) : NaN;
+  if (Number.isFinite(lastPublished) && now.getTime() - lastPublished >= 0 &&
+      now.getTime() - lastPublished < minIntervalMinutes * 60 * 1000) {
+    console.log('[publish-snapshot] 距上次发布不足 ' + minIntervalMinutes + ' 分钟，待发布快照留给下一次合并（周键 ' + plan.weekKey + '）');
+    process.exit(0);
+  }
 }
 let wrote = [];
 if (plan.allChanged) {

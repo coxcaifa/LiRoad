@@ -108,7 +108,7 @@
     "assets/data/audio-rapids-sweep.93587f3133.js": 134546,
     "assets/fonts/liroad-ui.52209bae66.woff2": 155784,
     "assets/css/app.1b45de86f2.css": 68390,
-    "assets/js/app.0b096615a3.js": 399795,
+    "assets/js/app.be3b63a25b.js": 400267,
     "assets/data/art.cf567275db.js": 23392,
     "assets/data/motion.a7d2e0e1e2.js": 16467
   },
@@ -738,9 +738,9 @@
       "kind": "css"
     },
     {
-      "path": "assets/js/app.0b096615a3.js",
-      "bytes": 399795,
-      "sha256": "0b096615a3c4ddad9497d63ff95e360abc2276ea0a6f9091abaceffabdc0e1fa",
+      "path": "assets/js/app.be3b63a25b.js",
+      "bytes": 400267,
+      "sha256": "be3b63a25b9e3a982b416df6cbac61fe7ea5f7306cdfb1070e11be722b3dfcbb",
       "kind": "js"
     },
     {
@@ -771,7 +771,7 @@
     "fontBytes": 155784,
     "htmlBytes": 17310,
     "cssBytes": 68390,
-    "jsBytes": 399795,
+    "jsBytes": 400267,
     "appModules": 31,
     "artDataBytes": 23392,
     "motionDataBytes": 16467

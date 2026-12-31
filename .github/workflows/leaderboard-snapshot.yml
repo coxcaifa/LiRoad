@@ -45,3 +45,23 @@ jobs:
               sleep 2
             done
           fi
+      # 兜底：GitHub 定时任务延迟时，新成绩推送进来且距上次发布已满 30 分钟就顺带合并发布；
+      # 不足 30 分钟的待发布快照仍留给 Leaderboard publish 的每 30 分钟定时合并。
+      - name: 已到合并时间则顺带发布（不足 30 分钟留给定时合并）
+        run: node scripts/leaderboard/publish-snapshot.mjs --min-interval 30
+      - name: 提交顺带发布的文件（仅当有变化）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add leaderboard/all.json leaderboard/week.json
+          if git diff --cached --quiet; then
+            echo "排行榜没有变化，不提交"
+          else
+            git commit -m "发布排行榜缓存 [skip ci]"
+            for attempt in 1 2 3; do
+              if git push; then break; fi
+              echo "推送失败，拉取后重试（$attempt/3）"
+              git pull --rebase --autostash
+              sleep 2
+            done
+          fi
