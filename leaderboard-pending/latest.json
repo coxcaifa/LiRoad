@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "weekKey": "2026-12-28",
+  "generatedAt": "2026-12-31T08:52:15.502Z",
+  "boards": {
+    "all": [
+      {
+        "rank": 1,
+        "nickname": "111",
+        "score": 154
+      },
+      {
+        "rank": 2,
+        "nickname": "月半子",
+        "score": 147
+      },
+      {
+        "rank": 3,
+        "nickname": "LoL",
+        "score": 50
+      },
+      {
+        "rank": 4,
+        "nickname": "世上一个是因为什么",
+        "score": 28
+      },
+      {
+        "rank": 5,
+        "nickname": "nico",
+        "score": 25
+      },
+      {
+        "rank": 6,
+        "nickname": "验504537",
+        "score": 1
+      }
+    ],
+    "week": [
+      {
+        "rank": 1,
+        "nickname": "111",
+        "score": 154
+      },
+      {
+        "rank": 2,
+        "nickname": "月半子",
+        "score": 147
+      },
+      {
+        "rank": 3,
+        "nickname": "LoL",
+        "score": 50
+      },
+      {
+        "rank": 4,
+        "nickname": "世上一个是因为什么",
+        "score": 28
+      },
+      {
+        "rank": 5,
+        "nickname": "nico",
+        "score": 25
+      },
+      {
+        "rank": 6,
+        "nickname": "验504537",
+        "score": 1
+      }
+    ]
+  }
+}
