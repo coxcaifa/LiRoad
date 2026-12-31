@@ -2,8 +2,8 @@
   "schema": 1,
   "scope": "week",
   "weekKey": "2026-12-28",
-  "generatedAt": "2026-12-31T08:44:37.900Z",
-  "publishedAt": "2026-12-31T08:45:01.949Z",
+  "generatedAt": "2026-12-31T07:25:50.964Z",
+  "publishedAt": "2026-12-31T07:25:50.964Z",
   "entries": [
     {
       "rank": 1,
@@ -29,11 +29,6 @@
       "rank": 5,
       "nickname": "nico",
       "score": 25
-    },
-    {
-      "rank": 6,
-      "nickname": "验84D617",
-      "score": 1
     }
   ]
 }
