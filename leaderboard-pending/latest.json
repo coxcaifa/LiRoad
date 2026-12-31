@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "weekKey": "2026-12-28",
-  "generatedAt": "2026-12-31T11:40:53.269Z",
+  "generatedAt": "2026-12-31T23:01:39.688Z",
   "boards": {
     "all": [
       {
@@ -26,6 +26,11 @@
       },
       {
         "rank": 5,
+        "nickname": "吕景悦",
+        "score": 27
+      },
+      {
+        "rank": 6,
         "nickname": "nico",
         "score": 25
       }
@@ -53,6 +58,11 @@
       },
       {
         "rank": 5,
+        "nickname": "吕景悦",
+        "score": 27
+      },
+      {
+        "rank": 6,
         "nickname": "nico",
         "score": 25
       }
