@@ -1,0 +1,47 @@
+# #1111 排行榜快照接收：腾讯云成绩提交成功后 POST /repos/coxcaifa/LiRoad/dispatches
+#   event_type = liroad-snapshot，client_payload 是公开榜单快照。
+# 这里只把快照写到 leaderboard-pending/latest.json；真正发布由 leaderboard-publish.yml
+# 每 30 分钟合并一次。整个流程只在 GitHub 内运行，不访问腾讯云或数据库。
+name: Leaderboard snapshot intake
+
+on:
+  repository_dispatch:
+    types: [liroad-snapshot]
+
+permissions:
+  contents: write
+
+# 与 publish workflow 共用同一并发组，串行化对 main 的提交，避免互相顶掉推送。
+concurrency:
+  group: liroad-leaderboard
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 记录待发布快照
+        run: node scripts/leaderboard/record-snapshot.mjs
+      - name: 提交待发布快照（仅当有变化）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add leaderboard-pending/latest.json
+          if git diff --cached --quiet; then
+            echo "没有新的待发布快照"
+          else
+            git commit -m "记录排行榜待发布快照 [skip ci]"
+            for attempt in 1 2 3; do
+              if git push; then break; fi
+              echo "推送失败，拉取后重试（$attempt/3）"
+              git pull --rebase --autostash
+              sleep 2
+            done
+          fi

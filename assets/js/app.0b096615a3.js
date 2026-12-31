@@ -6242,19 +6242,25 @@ module.exports = { installUi };
   };
   __modules["leaderboard/config.js"] = function (module, exports, __require) {
 'use strict';
-// 排行榜独立配置。
-// 正式默认只指向本项目的腾讯云 CloudBase HTTP 网关（公开地址，不含任何密钥）：
-//   https://magnetic-wolf-d8gz45w4o0d552914-1532210660.ap-shanghai.app.tcloudbase.com/liroad-rank
-// 请求地址为 endpoint + '/v1/players'、'/v1/leaderboard'、'/v1/scores'。
-// 不使用本地/测试服务作为默认值；测试注入 window.__LIROAD_LEADERBOARD__ 覆盖。
-// 也支持 window.__LIROAD_LEADERBOARD__ = false 直接关闭全部排行榜入口，恢复 V15.2 游戏体验。
+// 排行榜独立配置（#1111 批准的 GitHub Pages 公共榜单缓存方案）。
+// 正式默认值只有两个公开地址，不含任何密钥：
+//   endpoint     —— 腾讯云 CloudBase HTTP 网关（只用于登记昵称、提交成绩）
+//                  https://.../liroad-rank
+//   boardBaseUrl —— GitHub Pages 上的公共排行榜静态文件目录（只读，不消耗腾讯云额度）
+//                  https://coxcaifa.github.io/LiRoad/leaderboard
+// 前端查看总榜/周榜只读 boardBaseUrl 下的 all.json / week.json；不再为看榜访问腾讯云。
+// 测试注入 window.__LIROAD_LEADERBOARD__ 覆盖；false 直接关闭全部排行榜入口。
 const PRODUCTION_ENDPOINT = 'https://magnetic-wolf-d8gz45w4o0d552914-1532210660.ap-shanghai.app.tcloudbase.com/liroad-rank';
+const PRODUCTION_BOARD_BASE_URL = 'https://coxcaifa.github.io/LiRoad/leaderboard';
 const DEFAULT_TIMEOUT_MS = 3000;
+const DEFAULT_BOARD_CACHE_MS = 15 * 60 * 1000;
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
   endpoint: PRODUCTION_ENDPOINT,
-  timeoutMs: DEFAULT_TIMEOUT_MS
+  boardBaseUrl: PRODUCTION_BOARD_BASE_URL,
+  timeoutMs: DEFAULT_TIMEOUT_MS,
+  boardCacheMs: DEFAULT_BOARD_CACHE_MS
 });
 
 function normalizeEndpoint(raw) {
@@ -6266,17 +6272,25 @@ function normalizeEndpoint(raw) {
 }
 
 function resolveConfig(raw) {
-  if (raw === false) return Object.freeze({enabled: false, endpoint: '', timeoutMs: DEFAULT_TIMEOUT_MS});
+  if (raw === false) {
+    return Object.freeze({enabled: false, endpoint: '', boardBaseUrl: '', timeoutMs: DEFAULT_TIMEOUT_MS, boardCacheMs: DEFAULT_BOARD_CACHE_MS});
+  }
   if (raw === undefined || raw === true) return DEFAULT_CONFIG;
   const input = raw && typeof raw === 'object' ? raw : {};
   const timeout = Number(input.timeoutMs);
   const timeoutMs = Number.isFinite(timeout)
     ? Math.min(30000, Math.max(100, Math.round(timeout)))
     : DEFAULT_TIMEOUT_MS;
+  const cache = Number(input.boardCacheMs);
+  const boardCacheMs = Number.isFinite(cache)
+    ? Math.min(24 * 60 * 60 * 1000, Math.max(0, Math.round(cache)))
+    : DEFAULT_BOARD_CACHE_MS;
   return Object.freeze({
     enabled: input.enabled !== false,
     endpoint: input.endpoint === undefined ? PRODUCTION_ENDPOINT : normalizeEndpoint(input.endpoint),
-    timeoutMs
+    boardBaseUrl: input.boardBaseUrl === undefined ? PRODUCTION_BOARD_BASE_URL : normalizeEndpoint(input.boardBaseUrl),
+    timeoutMs,
+    boardCacheMs
   });
 }
 
@@ -6285,7 +6299,10 @@ function readRuntimeConfig(scope) {
   return resolveConfig(root.__LIROAD_LEADERBOARD__);
 }
 
-module.exports = { DEFAULT_CONFIG, DEFAULT_TIMEOUT_MS, PRODUCTION_ENDPOINT, resolveConfig, readRuntimeConfig, normalizeEndpoint };
+module.exports = {
+  DEFAULT_CONFIG, DEFAULT_TIMEOUT_MS, DEFAULT_BOARD_CACHE_MS, PRODUCTION_ENDPOINT, PRODUCTION_BOARD_BASE_URL,
+  resolveConfig, readRuntimeConfig, normalizeEndpoint
+};
   };
   __modules["leaderboard/api.js"] = function (module, exports, __require) {
 'use strict';
@@ -6506,14 +6523,21 @@ module.exports = {
   };
   __modules["leaderboard/storage.js"] = function (module, exports, __require) {
 'use strict';
-// 排行榜自己的本地数据：
-//   identity —— 只在云端登记成功之后保存 { playerId, credential, nickname }。
-//                绝不根据昵称缓存“已占名”；本地缓存被云端否认也不能继续当作已登记。
-//   pending  —— 正常单人结算等待同步的成绩（roundId 为服务端去重键），上限 20 条。
+// 排行榜自己的本地数据（#1111 方案后都在车机本地，不消耗腾讯云额度）：
+//   identity    —— 只在云端登记成功之后保存 { playerId, credential, nickname }。
+//                  绝不根据昵称缓存“已占名”；本地缓存被云端否认也不能继续当作已登记。
+//   pending     —— 只有“本周第一局”或“刷新个人本周最高分”的成绩才进入待上传队列（roundId 为服务端去重键），上限 20 条。
+//   weekly      —— 本周本机最高成绩 + 本周已上传/已入队的最高分（用于判断是否需要上传）。
+//   self        —— 最近一次成绩提交成功后服务端返回的本人最新总榜/周榜名次（查看公共榜单时直接显示）。
+//   board-cache —— 最近一次从 GitHub Pages 读到的公共榜单（读取缓存在 public-board.js 内使用）。
 const IDENTITY_KEY = 'liroad.leaderboard.identity.v1';
 const PENDING_KEY = 'liroad.leaderboard.pending.v1';
+const WEEKLY_KEY = 'liroad.leaderboard.weekly.v1';
+const SELF_KEY = 'liroad.leaderboard.self.v1';
+const BOARD_CACHE_KEY = 'liroad.leaderboard.board-cache.v1';
 const MAX_PENDING = 20;
 const ROUND_ID = /^[A-Za-z0-9_-]{16,64}$/;
+const WEEK_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 function isIdentity(value) {
   return !!value && typeof value === 'object' &&
@@ -6614,9 +6638,386 @@ function createPendingStore(storage) {
   return {list: load, add, remove, clear};
 }
 
+// ---------- 周纪录 / 上传规则（#1111） ----------
+// 纯函数，便于单测；存储读写由 createProgressStore 封装。
+function emptyProgress(weekKey) {
+  return {weekKey, bestRound: null, uploadedScore: null};
+}
+function cloneRound(value) {
+  return {roundId: value.roundId, score: value.score, durationMs: value.durationMs,
+    gameVersion: value.gameVersion, completedAt: value.completedAt};
+}
+function cloneProgress(value) {
+  return {weekKey: value.weekKey, bestRound: value.bestRound ? cloneRound(value.bestRound) : null,
+    uploadedScore: value.uploadedScore === null || value.uploadedScore === undefined ? null : value.uploadedScore};
+}
+function normalizeProgress(value, weekKey) {
+  if (!value || typeof value !== 'object' || value.weekKey !== weekKey) return emptyProgress(weekKey);
+  const bestRound = isPendingScore(value.bestRound) ? cloneRound(value.bestRound) : null;
+  const uploadedScore = Number.isInteger(value.uploadedScore) && value.uploadedScore >= 0 ? value.uploadedScore : null;
+  return {weekKey, bestRound, uploadedScore};
+}
+// 一局正常单人成绩结算：总是更新本周本机最高分；只有已登记、且本周还没有已上传成绩或本局严格高于已上传最高分时才上传。
+function recordLocalScore(progress, round, hasIdentity) {
+  if (!isPendingScore(round)) throw new TypeError('invalid round');
+  const state = cloneProgress(progress);
+  if (!state.bestRound || round.score > state.bestRound.score) state.bestRound = cloneRound(round);
+  let shouldUpload = false;
+  if (hasIdentity && (state.uploadedScore === null || round.score > state.uploadedScore)) {
+    state.uploadedScore = round.score;
+    shouldUpload = true;
+  }
+  return {progress: state, shouldUpload};
+}
+// 登记成功（或重新登记）后：本周本机最高分还没上传过，就补传这一局。
+function recordRegistered(progress) {
+  const state = cloneProgress(progress);
+  if (!state.bestRound) return {progress: state, round: null};
+  if (state.uploadedScore !== null && state.bestRound.score <= state.uploadedScore) return {progress: state, round: null};
+  state.uploadedScore = state.bestRound.score;
+  return {progress: state, round: cloneRound(state.bestRound)};
+}
+// 提交成功：服务端返回的本周个人最高分是权威基线，取本局分数、服务端分数、原基线的最大值。
+function recordServerWeekScore(progress, serverScore, submittedScore) {
+  const state = cloneProgress(progress);
+  let best = state.uploadedScore;
+  for (const value of [serverScore, submittedScore]) {
+    if (Number.isInteger(value) && value >= 0 && (best === null || value > best)) best = value;
+  }
+  state.uploadedScore = best;
+  return state;
+}
+// 云端明确拒绝凭证（401）：身份要清掉，上传基线也清掉，重新登记后本周最佳可以补传。
+function recordUnauthorized(progress) {
+  return {weekKey: progress.weekKey, bestRound: progress.bestRound ? cloneRound(progress.bestRound) : null, uploadedScore: null};
+}
+
+function createProgressStore(storage) {
+  const explicit = storage !== undefined;
+  let memory = null;
+  const getStore = () => explicit ? storage : defaultStorage();
+  function read(weekKey) {
+    let raw = null;
+    try { const store = getStore(); raw = store ? store.getItem(WEEKLY_KEY) : null; } catch { raw = null; }
+    let parsed = null;
+    if (raw) { try { parsed = JSON.parse(raw); } catch { parsed = null; } }
+    if (parsed === null && memory) parsed = memory;
+    const state = normalizeProgress(parsed, weekKey);
+    memory = cloneProgress(state);
+    return cloneProgress(state);
+  }
+  function save(progress) {
+    memory = cloneProgress(progress);
+    try { const store = getStore(); if (store) store.setItem(WEEKLY_KEY, JSON.stringify(memory)); } catch {}
+    return cloneProgress(memory);
+  }
+  function clear() {
+    memory = null;
+    try { const store = getStore(); if (store) store.removeItem(WEEKLY_KEY); } catch {}
+  }
+  return {read, save, clear};
+}
+
+// ---------- 最近一次提交成功后的本人名次快照 ----------
+function isRankPair(value) {
+  if (!value || typeof value !== 'object') return false;
+  const rankOk = value.rank === null || (Number.isInteger(value.rank) && value.rank >= 1);
+  const scoreOk = value.score === null || (Number.isFinite(value.score) && value.score >= 0);
+  return rankOk && scoreOk && ((value.rank === null) === (value.score === null));
+}
+function isSelfSnapshot(value) {
+  return !!value && typeof value === 'object' &&
+    typeof value.weekKey === 'string' && WEEK_KEY.test(value.weekKey) &&
+    typeof value.nickname === 'string' && value.nickname.length > 0 && value.nickname.length <= 40 &&
+    isRankPair(value.all) && isRankPair(value.week) && Number.isFinite(value.updatedAt);
+}
+function pickSelfSnapshot(value) {
+  return {
+    weekKey: value.weekKey, nickname: value.nickname,
+    all: {rank: value.all.rank, score: value.all.score},
+    week: {rank: value.week.rank, score: value.week.score},
+    updatedAt: value.updatedAt
+  };
+}
+function createSelfStore(storage) {
+  const explicit = storage !== undefined;
+  let memory = null;
+  const getStore = () => explicit ? storage : defaultStorage();
+  function read() {
+    let raw = null;
+    try { const store = getStore(); raw = store ? store.getItem(SELF_KEY) : null; } catch { raw = null; }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (isSelfSnapshot(parsed)) { memory = pickSelfSnapshot(parsed); return pickSelfSnapshot(memory); }
+      } catch {}
+    }
+    return memory ? pickSelfSnapshot(memory) : null;
+  }
+  function save(snapshot) {
+    if (!isSelfSnapshot(snapshot)) throw new TypeError('invalid self snapshot');
+    memory = pickSelfSnapshot(snapshot);
+    try { const store = getStore(); if (store) store.setItem(SELF_KEY, JSON.stringify(memory)); } catch {}
+    return pickSelfSnapshot(memory);
+  }
+  function clear() {
+    memory = null;
+    try { const store = getStore(); if (store) store.removeItem(SELF_KEY); } catch {}
+  }
+  return {read, save, clear};
+}
+
 module.exports = {
-  IDENTITY_KEY, PENDING_KEY, MAX_PENDING, ROUND_ID,
-  isIdentity, isPendingScore, createIdentityStore, createPendingStore
+  IDENTITY_KEY, PENDING_KEY, WEEKLY_KEY, SELF_KEY, BOARD_CACHE_KEY, MAX_PENDING, ROUND_ID, WEEK_KEY,
+  isIdentity, isPendingScore, isRankPair, isSelfSnapshot,
+  createIdentityStore, createPendingStore, createProgressStore, createSelfStore,
+  emptyProgress, normalizeProgress, recordLocalScore, recordRegistered, recordServerWeekScore, recordUnauthorized
+};
+  };
+  __modules["leaderboard/week.js"] = function (module, exports, __require) {
+'use strict';
+// 周榜按中国标准时间（UTC+8，无夏令时）的周一开始。
+// 与 backend/functions/liroad-rank/src/week.js 同一口径；返回周一日期 YYYY-MM-DD。
+const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function pad2(value) { return String(value).padStart(2, '0'); }
+
+function weekKeyFor(date) {
+  const input = date instanceof Date ? date : new Date(date);
+  const shifted = new Date(input.getTime() + CST_OFFSET_MS);
+  const sinceMonday = (shifted.getUTCDay() + 6) % 7; // Sun=0 → 6, Mon=1 → 0
+  const monday = new Date(shifted.getTime() - sinceMonday * DAY_MS);
+  return monday.getUTCFullYear() + '-' + pad2(monday.getUTCMonth() + 1) + '-' + pad2(monday.getUTCDate());
+}
+
+module.exports = {weekKeyFor};
+  };
+  __modules["leaderboard/public-board.js"] = function (module, exports, __require) {
+'use strict';
+// 公共排行榜读取（#1111）：只访问 GitHub Pages 上的静态文件
+//   {boardBaseUrl}/all.json   总榜
+//   {boardBaseUrl}/week.json  本周榜
+// 不访问腾讯云、不带任何身份凭证；文件里只有公开的昵称、分数、排名。
+// 车机本地缓存最近一次成功读取的榜单：默认 15 分钟内重复打开榜单不联网；
+// 超过缓存时间会重新读取，网络失败时回退到上次缓存并标记 stale=true。
+const {BOARD_CACHE_KEY} = __require("leaderboard/storage.js");
+const {weekKeyFor} = __require("leaderboard/week.js");
+
+const WEEK_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+class BoardFetchError extends Error {
+  constructor(code, message, details) {
+    super(message || code);
+    this.name = 'BoardFetchError';
+    this.code = code;
+    if (details && typeof details === 'object') Object.assign(this, details);
+  }
+}
+
+function nonEmptyString(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= (max || 1000);
+}
+
+function parseEntries(value, label) {
+  if (!Array.isArray(value)) throw new BoardFetchError('bad_response', label + ' 榜单格式错误');
+  if (value.length > 100) throw new BoardFetchError('bad_response', label + ' 榜单条目过多');
+  let previousRank = 0;
+  return value.map(item => {
+    if (!item || typeof item !== 'object' ||
+        !Number.isInteger(item.rank) || item.rank !== previousRank + 1 ||
+        !nonEmptyString(item.nickname, 40) ||
+        !Number.isFinite(item.score) || item.score < 0) {
+      throw new BoardFetchError('bad_response', label + ' 榜单条目格式错误');
+    }
+    previousRank = item.rank;
+    return {rank: item.rank, nickname: item.nickname, score: item.score};
+  });
+}
+
+function parseBoardFile(payload, scope, label) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new BoardFetchError('bad_response', label + ' 榜单数据格式错误');
+  }
+  if (payload.scope !== scope) throw new BoardFetchError('bad_response', label + ' 榜单范围不符');
+  if (typeof payload.weekKey !== 'string' || !WEEK_KEY.test(payload.weekKey)) {
+    throw new BoardFetchError('bad_response', label + ' 榜单缺少周键');
+  }
+  return {
+    scope,
+    weekKey: payload.weekKey,
+    generatedAt: typeof payload.generatedAt === 'string' ? payload.generatedAt : '',
+    publishedAt: typeof payload.publishedAt === 'string' ? payload.publishedAt : '',
+    entries: parseEntries(payload.entries, label)
+  };
+}
+
+function buildResult(files, currentWeekKey, source, stale) {
+  const weekStale = files.week.weekKey !== currentWeekKey;
+  return {
+    weekKey: currentWeekKey,
+    weekFileKey: files.week.weekKey,
+    weekStale,
+    boards: {
+      all: {entries: files.all.entries.map(item => ({...item}))},
+      week: {entries: weekStale ? [] : files.week.entries.map(item => ({...item}))}
+    },
+    source,
+    stale: !!stale,
+    generatedAt: files.all.generatedAt || files.week.generatedAt || ''
+  };
+}
+
+function defaultStorage() {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
+}
+
+function createPublicBoardClient(options) {
+  const input = options || {};
+  const baseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.replace(/\/+$/, '') : '';
+  const timeoutNumber = Number(input.timeoutMs);
+  const timeoutMs = Number.isFinite(timeoutNumber) && timeoutNumber > 0 ? timeoutNumber : 3000;
+  const cacheNumber = Number(input.cacheTtlMs);
+  const cacheTtlMs = Number.isFinite(cacheNumber) && cacheNumber >= 0 ? cacheNumber : 15 * 60 * 1000;
+  const fetchImpl = input.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  const clock = typeof input.clock === 'function' ? input.clock : () => Date.now();
+  const explicitStorage = input.storage !== undefined;
+  const getStore = () => explicitStorage ? input.storage : defaultStorage();
+  let memoryCache = null;
+  let memoryOnly = false;
+
+  function readCache() {
+    if (!memoryOnly) {
+      try {
+        const store = getStore();
+        if (store) {
+          const raw = store.getItem(BOARD_CACHE_KEY);
+          if (!raw) { memoryCache = null; return null; }
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && Number.isFinite(parsed.savedAt)) {
+              const all = parseBoardFile(parsed.all, 'all', '总榜');
+              const week = parseBoardFile(parsed.week, 'week', '周榜');
+              memoryCache = {savedAt: parsed.savedAt, all, week};
+              return memoryCache;
+            }
+          } catch {}
+          memoryCache = null;
+          return null;
+        }
+      } catch { memoryOnly = true; }
+    }
+    return memoryCache;
+  }
+
+  function writeCache(files) {
+    memoryCache = {
+      savedAt: clock(),
+      all: {...files.all, entries: files.all.entries.map(item => ({...item}))},
+      week: {...files.week, entries: files.week.entries.map(item => ({...item}))}
+    };
+    if (memoryOnly) return;
+    try {
+      const store = getStore();
+      if (store) store.setItem(BOARD_CACHE_KEY, JSON.stringify(memoryCache));
+    } catch { memoryOnly = true; }
+  }
+
+  function clearCache() {
+    memoryCache = null;
+    try { const store = getStore(); if (store) store.removeItem(BOARD_CACHE_KEY); } catch {}
+  }
+
+  async function fetchJson(url, signal) {
+    if (typeof fetchImpl !== 'function') throw new BoardFetchError('not_configured', '当前环境不支持网络请求');
+    const controller = new AbortController();
+    let timedOut = false;
+    let externallyAborted = false;
+    const external = signal || null;
+    const timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch {} }, timeoutMs);
+    const onExternalAbort = () => { externallyAborted = true; try { controller.abort(); } catch {} };
+    if (external) {
+      if (external.aborted) { clearTimeout(timer); throw new BoardFetchError('aborted', '请求已取消'); }
+      external.addEventListener('abort', onExternalAbort, {once: true});
+    }
+    const transport = () => {
+      if (externallyAborted || (external && external.aborted)) return new BoardFetchError('aborted', '请求已取消');
+      if (timedOut) return new BoardFetchError('timeout', '排行榜加载超时');
+      return new BoardFetchError('network', '网络连接失败');
+    };
+    try {
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: 'GET',
+          headers: {'Accept': 'application/json'},
+          signal: controller.signal,
+          cache: 'no-store',
+          credentials: 'omit',
+          mode: 'cors'
+        });
+      } catch (error) {
+        if (timedOut || externallyAborted) throw transport();
+        throw new BoardFetchError('network', '网络连接失败');
+      }
+      let payload = null;
+      let parsed = false;
+      try { payload = await response.json(); parsed = true; } catch (error) {
+        if (timedOut || externallyAborted) throw transport();
+      }
+      if (timedOut || externallyAborted) throw transport();
+      if (!response.ok) throw new BoardFetchError('http', '排行榜请求失败', {status: response.status});
+      if (!parsed) throw new BoardFetchError('bad_response', '排行榜返回内容无法解析');
+      return payload;
+    } finally {
+      clearTimeout(timer);
+      if (external) external.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  async function fetchFiles(signal) {
+    const [allPayload, weekPayload] = await Promise.all([
+      fetchJson(baseUrl + '/all.json', signal),
+      fetchJson(baseUrl + '/week.json', signal)
+    ]);
+    return {
+      savedAt: clock(),
+      all: parseBoardFile(allPayload, 'all', '总榜'),
+      week: parseBoardFile(weekPayload, 'week', '周榜')
+    };
+  }
+
+  async function getBoards(opts) {
+    const options = opts || {};
+    if (!baseUrl || typeof fetchImpl !== 'function') {
+      throw new BoardFetchError('not_configured', '排行榜服务尚未接通');
+    }
+    const nowMs = clock();
+    const cached = readCache();
+    const fresh = cached && nowMs >= cached.savedAt && nowMs - cached.savedAt <= cacheTtlMs;
+    if (!options.force && fresh) {
+      return buildResult(cached, weekKeyFor(new Date(nowMs)), 'cache', false);
+    }
+    try {
+      const files = await fetchFiles(options.signal);
+      writeCache(files);
+      return buildResult(files, weekKeyFor(new Date(clock())), 'network', false);
+    } catch (error) {
+      if (error && error.code === 'aborted') throw error;
+      if (cached) return buildResult(cached, weekKeyFor(new Date(clock())), 'cache', true);
+      throw error;
+    }
+  }
+
+  return {
+    configured: !!baseUrl && typeof fetchImpl === 'function',
+    baseUrl, timeoutMs, cacheTtlMs,
+    getBoards, readCache, clearCache
+  };
+}
+
+module.exports = {
+  BoardFetchError, createPublicBoardClient, parseBoardFile, parseEntries, buildResult, WEEK_KEY
 };
   };
   __modules["leaderboard/nickname.js"] = function (module, exports, __require) {
@@ -6647,11 +7048,19 @@ module.exports = { NICKNAME_MIN, NICKNAME_MAX, validateNickname };
   };
   __modules["leaderboard/ui.js"] = function (module, exports, __require) {
 'use strict';
-// 排行榜界面与结算成绩同步。
-// 只有本文件的点击/结算回调会触发网络请求；不改 S.panel / S.titleOpen / S.game，
-// 所以查榜、登记、提交失败或迟到都不会阻塞开局、结算与再来一局，也不会改动游戏状态。
+// 排行榜界面与成绩同步（#1111 GitHub Pages 公共榜单缓存方案）。
+//  · 看榜：只读 GitHub Pages 的静态文件 all.json / week.json（可走本地缓存），不访问腾讯云。
+//  · 成绩：只有“本周第一局有效成绩”或“刷新个人本周最高分”才上传；未破纪录的成绩只留本机。
+//  · 网络异常时暂存待上传队列，联网/回到页面/下次结算时自动补传。
+//  · 提交成功后服务端返回本人最新总榜/周榜名次，立即显示；公共榜单约每 30 分钟合并发布一次。
+//  · 只有本文件的点击/结算回调会触发网络请求；不改 S.panel / S.titleOpen / S.game，
+//    所以查榜、登记、提交失败或迟到都不会阻塞开局、结算与再来一局。
 const { $ } = __require("dom.js");
 const { validateNickname } = __require("leaderboard/nickname.js");
+const { weekKeyFor } = __require("leaderboard/week.js");
+const {
+  recordLocalScore, recordRegistered, recordServerWeekScore, recordUnauthorized
+} = __require("leaderboard/storage.js");
 
 const GAME_VERSION = 'V15.2';
 const TABS = ['all', 'week'];
@@ -6695,7 +7104,8 @@ function boardErrorMessage(error) {
 }
 
 function installLeaderboardUi(S, deps) {
-  const { config, api, identityStore, pendingStore } = deps;
+  const { config, api, board, identityStore, pendingStore, progressStore, selfStore } = deps;
+  const clock = typeof deps.clock === 'function' ? deps.clock : () => Date.now();
   const layer = $('leaderboardLayer');
   const panel = $('leaderboardPanel');
   const titleRankBtn = $('titleRankBtn');
@@ -6705,13 +7115,13 @@ function installLeaderboardUi(S, deps) {
   const state = {
     open: false, session: 0, source: '', opener: null,
     identity: null, identityEpoch: 0,
-    boards: null, boardsEpoch: -1, weekKey: '',
-    boardState: 'idle', boardError: '',
+    boards: null, weekKey: '', weekFileKey: '', weekStale: false,
+    boardState: 'idle', boardError: '', boardSource: '', boardStale: false, generatedAt: '',
     activeTab: 'all',
     registering: false, formError: '', justRegistered: false,
     boardAbort: null, registerAbort: null
   };
-  const resultState = {game: null, roundId: '', status: '', code: '', rank: null};
+  const resultState = {game: null, roundId: '', status: '', code: '', rank: null, weekRank: null};
   let lastSettledGame = null;
   let flushChain = null;
 
@@ -6734,10 +7144,7 @@ function installLeaderboardUi(S, deps) {
   const subtitle = $('lbSubtitle');
 
   function isCurrent(session) { return state.open && state.session === session; }
-
-  function displayBoardsForIdentity() {
-    return !!(state.boards && state.boardsEpoch === state.identityEpoch && state.identity);
-  }
+  function currentWeekKey() { return weekKeyFor(new Date(clock())); }
 
   function renderTabs() {
     for (const tab of TABS) {
@@ -6765,25 +7172,34 @@ function installLeaderboardUi(S, deps) {
       text = boardErrorMessage({code: state.boardError});
     } else if (state.boardState === 'unconfigured') {
       text = '排行榜服务尚未接通，暂时无法查看排名';
+    } else if (state.boardState === 'ok') {
+      text = state.boardStale
+        ? '网络不稳定，显示上次缓存的排行榜'
+        : '公共排行榜约每 30 分钟更新，本人名次在提交后立即显示';
     }
     statusEl.textContent = text;
     statusEl.hidden = !text;
     statusEl.dataset.state = state.boardState;
-    if (retryBtn) retryBtn.hidden = !(state.boardState === 'error' && api.configured);
+    const canRetry = state.boardState === 'error' && board.configured;
+    if (retryBtn) retryBtn.hidden = !canRetry;
     if (listRegion) listRegion.setAttribute('aria-busy', String(state.boardState === 'loading' || state.boardState === 'idle'));
+  }
+
+  function activeEntries() {
+    const scope = state.boards ? state.boards[state.activeTab] : null;
+    return scope && Array.isArray(scope.entries) ? scope.entries : [];
   }
 
   function renderList() {
     if (!list) return;
-    const scope = state.boards ? state.boards[state.activeTab] : null;
-    const entries = scope && Array.isArray(scope.entries) ? scope.entries : [];
-    const ownRank = displayBoardsForIdentity() && scope && scope.self ? scope.self.rank : null;
+    const entries = activeEntries();
+    const identity = state.identity;
     const fragment = document.createDocumentFragment();
     for (const entry of entries) {
       const row = document.createElement('li');
       row.className = 'lb-row';
       row.dataset.rank = String(entry.rank);
-      if (ownRank !== null && ownRank !== undefined && entry.rank === ownRank) row.classList.add('is-self');
+      if (identity && entry.nickname === identity.nickname) row.classList.add('is-self');
       const rank = document.createElement('span');
       rank.className = 'lb-rank';
       rank.textContent = String(entry.rank);
@@ -6810,27 +7226,47 @@ function installLeaderboardUi(S, deps) {
     if (columnsEl) columnsEl.hidden = entries.length === 0;
   }
 
+  function selfPairForTab(tab) {
+    const snapshot = selfStore.read();
+    if (!snapshot) return null;
+    if (tab === 'all') return snapshot.all;
+    return snapshot.weekKey === currentWeekKey() ? snapshot.week : null;
+  }
+
+  function displayedSelf() {
+    const identity = state.identity;
+    if (!identity) return null;
+    const entries = activeEntries();
+    const publicEntry = entries.find(entry => entry.nickname === identity.nickname);
+    if (publicEntry) return {rank: publicEntry.rank, nickname: identity.nickname, score: publicEntry.score};
+    const pair = selfPairForTab(state.activeTab);
+    if (pair && pair.rank !== null && pair.rank !== undefined) {
+      return {rank: pair.rank, nickname: identity.nickname, score: pair.score};
+    }
+    return null;
+  }
+
   function renderSelf() {
     if (!selfEl) return;
     const identity = state.identity;
     if (!identity) { selfEl.hidden = true; return; }
     selfEl.hidden = false;
-    const hasBoard = displayBoardsForIdentity();
-    const scope = hasBoard && state.boards ? state.boards[state.activeTab] : null;
-    const self = scope && scope.self ? scope.self : null;
-    const nickname = self && self.nickname ? self.nickname : identity.nickname;
-    if (selfName) selfName.textContent = nickname;
+    if (selfName) selfName.textContent = identity.nickname;
     let meta = '';
     let scoreText = '';
-    const syncing = state.boardState === 'loading' || state.boardState === 'idle' ||
-      (state.boardState === 'ok' && !hasBoard);
-    if (syncing) {
-      meta = state.justRegistered ? '登记成功，正在更新排名…' : '正在同步排名…';
-    } else if (state.boardState === 'error' || state.boardState === 'unconfigured') {
-      meta = state.justRegistered ? '登记成功，排名暂时无法更新' : '排名暂时无法更新';
-    } else if (self && self.rank !== null && self.rank !== undefined) {
-      meta = '第 ' + self.rank + ' 名';
-      scoreText = self.score !== null && self.score !== undefined ? self.score + ' 步' : '';
+    const loading = state.boardState === 'loading' || state.boardState === 'idle';
+    const failed = state.boardState === 'error' || state.boardState === 'unconfigured';
+    const own = displayedSelf();
+    if (loading) {
+      meta = state.justRegistered ? '登记成功，正在更新排名…' : '正在加载排行榜…';
+    } else if (failed) {
+      if (own) { meta = '第 ' + own.rank + ' 名'; scoreText = own.score !== null && own.score !== undefined ? own.score + ' 步' : ''; }
+      else meta = state.justRegistered ? '登记成功，排名暂时无法更新' : '排名暂时无法更新';
+    } else if (own) {
+      meta = '第 ' + own.rank + ' 名';
+      scoreText = own.score !== null && own.score !== undefined ? own.score + ' 步' : '';
+    } else if (pendingStore.list().length > 0) {
+      meta = '成绩待同步，稍后更新名次';
     } else {
       meta = '暂未上榜';
     }
@@ -6870,61 +7306,46 @@ function installLeaderboardUi(S, deps) {
       return;
     }
     let text = '';
-    if (resultState.status === 'unregistered') text = '登记昵称后，本局成绩即可上榜';
-    else if (resultState.status === 'pending') text = '成绩待同步，下次结算时会自动重试';
+    if (resultState.status === 'unregistered') text = '登记昵称后，本周最高分即可上榜';
+    else if (resultState.status === 'pending') text = '成绩待同步，网络恢复后会自动补传';
     else if (resultState.status === 'submitting') text = '正在提交成绩…';
     else if (resultState.status === 'ok') {
       text = resultState.rank ? '成绩已提交 · 总榜第 ' + resultState.rank + ' 名' : '成绩已提交';
-    } else if (resultState.status === 'failed') text = '本局成绩未计入排行榜';
+      if (resultState.weekRank) text += ' · 周榜第 ' + resultState.weekRank + ' 名';
+    } else if (resultState.status === 'local') text = '未刷新本周最高分，本局只保存在本机';
+    else if (resultState.status === 'failed') text = '本局成绩未计入排行榜';
     el.textContent = text;
     el.dataset.state = resultState.status;
     el.hidden = !text;
   }
 
-  // ---------- 榜单加载（只更新排行榜自己的状态） ----------
-  async function loadBoard() {
-    if (!api.configured) {
+  // ---------- 公共榜单加载：只读 GitHub Pages 静态文件（可走车机本地缓存） ----------
+  async function loadBoard(force) {
+    if (!board.configured) {
       state.boardState = 'unconfigured';
       state.boardError = '';
       renderAll();
       return;
     }
     const session = state.session;
-    if (state.boardAbort) state.boardAbort.abort();
+    if (state.boardAbort) { try { state.boardAbort.abort(); } catch {} }
     const abort = new AbortController();
     state.boardAbort = abort;
     state.boardState = 'loading';
     state.boardError = '';
     renderAll();
-    const identityUsed = state.identity;
-    const epochUsed = state.identityEpoch;
     try {
-      const data = await api.getLeaderboard(identityUsed, {signal: abort.signal});
+      const data = await board.getBoards({signal: abort.signal, force: !!force});
       if (!isCurrent(session) || state.boardAbort !== abort) return;
       state.boardAbort = null;
       state.boards = data.boards;
       state.weekKey = data.weekKey || '';
-      state.boardsEpoch = epochUsed;
+      state.weekFileKey = data.weekFileKey || '';
+      state.weekStale = !!data.weekStale;
+      state.boardSource = data.source || '';
+      state.boardStale = !!data.stale;
+      state.generatedAt = data.generatedAt || '';
       state.boardState = 'ok';
-      if (identityUsed) {
-        const allSelf = data.boards.all.self;
-        const weekSelf = data.boards.week.self;
-        if (allSelf === null && weekSelf === null) {
-          // 云端明确否认这份本地凭证：不再把它当作已登记，重新开放登记。
-          identityStore.clear();
-          state.identity = null;
-          state.identityEpoch++;
-          state.justRegistered = false;
-          state.boardsEpoch = state.identityEpoch;
-        } else {
-          const fresh = (allSelf && allSelf.nickname) || (weekSelf && weekSelf.nickname);
-          if (fresh && fresh !== state.identity.nickname) {
-            state.identity = identityStore.save({...state.identity, nickname: fresh});
-            state.identityEpoch++;
-            state.boardsEpoch = state.identityEpoch;
-          }
-        }
-      }
       renderAll();
     } catch (error) {
       if (!isCurrent(session) || state.boardAbort !== abort) return;
@@ -6936,10 +7357,40 @@ function installLeaderboardUi(S, deps) {
     }
   }
 
-  // ---------- 成绩提交流水线（只在结算/登记成功后启动，从不被开局/重玩等待） ----------
+  // ---------- 成绩提交流水线（只在达标成绩入队/登记成功后启动，从不被开局/重玩等待） ----------
   function markCurrent(round) {
     if (!round || resultState.roundId !== round.roundId || resultState.game !== S.game) return false;
     return true;
+  }
+
+  function refreshResultAfterFlush() {
+    if (!resultState.roundId || resultState.game !== S.game) return;
+    const identity = identityStore.read();
+    if (!identity) {
+      if (resultState.status !== 'failed' && resultState.status !== 'local') resultState.status = 'unregistered';
+      resultState.rank = null;
+      resultState.weekRank = null;
+      updateResultStatusDom();
+      return;
+    }
+    if (resultState.status === 'submitting' || resultState.status === 'pending' || resultState.status === 'unregistered') {
+      const stillQueued = pendingStore.list().some(item => item.roundId === resultState.roundId);
+      if (stillQueued) {
+        resultState.status = 'pending';
+      } else {
+        const snapshot = selfStore.read();
+        if (snapshot && snapshot.all && snapshot.all.rank !== null && snapshot.all.rank !== undefined) {
+          resultState.status = 'ok';
+          resultState.rank = snapshot.all.rank;
+          resultState.weekRank = snapshot.week.rank;
+        } else if (resultState.status === 'unregistered') {
+          resultState.status = 'local';
+        } else if (resultState.status === 'submitting') {
+          resultState.status = 'local';
+        }
+      }
+      updateResultStatusDom();
+    }
   }
 
   function flushScores() {
@@ -6952,40 +7403,78 @@ function installLeaderboardUi(S, deps) {
           const pending = pendingStore.list();
           if (!pending.length) break;
           const round = pending[0];
-          if (markCurrent(round) && resultState.status !== 'ok' && resultState.status !== 'failed') {
+          if (markCurrent(round) && resultState.status !== 'ok' && resultState.status !== 'failed' && resultState.status !== 'local') {
             resultState.status = 'submitting';
             updateResultStatusDom();
           }
           let outcome = null;
           let stop = false;
+          let changed = false;
           try {
             const response = await api.submitScore(round, identity);
             pendingStore.remove(round.roundId);
-            outcome = {status: 'ok', rank: response.personal.all.rank, code: ''};
+            const nowMs = clock();
+            const weekKey = weekKeyFor(new Date(nowMs));
+            try {
+              selfStore.save({
+                weekKey, nickname: identity.nickname,
+                all: response.personal.all, week: response.personal.week, updatedAt: nowMs
+              });
+            } catch {}
+            try {
+              const progress = progressStore.read(weekKey);
+              progressStore.save(recordServerWeekScore(progress,
+                response.personal.week && response.personal.week.score, round.score));
+            } catch {}
+            outcome = {status: 'ok', rank: response.personal.all.rank, weekRank: response.personal.week.rank, code: ''};
+            changed = true;
           } catch (error) {
             const code = (error && error.code) || 'network';
             if (code === 'network' || code === 'timeout' || code === 'server' || code === 'rate_limited') {
               outcome = {status: 'pending', code};
               stop = true;
+            } else if (code === 'unauthorized') {
+              // 云端明确拒绝这份凭证：清掉本地身份与上传基线，重新登记后本周最佳可以补传。
+              pendingStore.remove(round.roundId);
+              identityStore.clear();
+              selfStore.clear();
+              try {
+                const weekKey = weekKeyFor(new Date(clock()));
+                const progress = progressStore.read(weekKey);
+                progressStore.save(recordUnauthorized(progress));
+              } catch {}
+              if (state.identity) { state.identity = null; state.identityEpoch++; }
+              outcome = {status: 'unregistered', code};
+              changed = true;
             } else {
               // 4xx/校验失败等永久性问题：丢弃这一局，避免队列卡死；不影响本地成绩。
               pendingStore.remove(round.roundId);
               outcome = {status: 'failed', code};
+              changed = true;
             }
           }
           if (markCurrent(round)) {
             resultState.status = outcome.status;
             resultState.code = outcome.code || '';
             resultState.rank = outcome.status === 'ok' ? outcome.rank : null;
+            resultState.weekRank = outcome.status === 'ok' ? outcome.weekRank : null;
             updateResultStatusDom();
           }
+          if (changed && state.open) renderAll();
           if (stop) break;
         }
       } finally {
         flushChain = null;
       }
+      refreshResultAfterFlush();
+      if (state.open) renderAll();
     })();
     return flushChain;
+  }
+
+  function retryPending() {
+    if (!config.enabled) return;
+    if (identityStore.read() && pendingStore.list().length > 0) void flushScores();
   }
 
   // 由 ui.js 的 showPanel('result') 调用。只处理正常单人（非教学/试走/双人/测试场景）。
@@ -6999,19 +7488,34 @@ function installLeaderboardUi(S, deps) {
     if (S.devScenario && S.devScenario.name) return;
     if (lastSettledGame === game) { updateResultStatusDom(); return; }
     lastSettledGame = game;
+    const nowMs = clock();
     const score = Math.max(0, Math.floor(Number(game.farthest) || 0));
     const startedAt = Number.isFinite(game.startedAt) ? game.startedAt : 0;
     const endedAt = Number.isFinite(game.endTime) ? game.endTime : game.time;
     const durationMs = Math.max(0, Math.round((endedAt - startedAt) * 1000));
-    const round = {roundId: newRoundId(), score, durationMs, gameVersion: GAME_VERSION, completedAt: Date.now()};
-    try { pendingStore.add(round); } catch {}
+    const round = {roundId: newRoundId(), score, durationMs, gameVersion: GAME_VERSION, completedAt: nowMs};
+    const identity = identityStore.read();
+    let decision = {shouldUpload: false};
+    try {
+      const weekKey = weekKeyFor(new Date(nowMs));
+      const progress = progressStore.read(weekKey);
+      decision = recordLocalScore(progress, round, !!identity);
+      progressStore.save(decision.progress);
+    } catch {}
     resultState.game = game;
     resultState.roundId = round.roundId;
     resultState.code = '';
     resultState.rank = null;
-    resultState.status = identityStore.read() ? 'pending' : 'unregistered';
-    updateResultStatusDom();
-    if (identityStore.read()) void flushScores();
+    resultState.weekRank = null;
+    if (decision.shouldUpload) {
+      try { pendingStore.add(round); } catch {}
+      resultState.status = identity ? 'pending' : 'unregistered';
+      updateResultStatusDom();
+      if (identity) void flushScores();
+    } else {
+      resultState.status = identity ? 'local' : 'unregistered';
+      updateResultStatusDom();
+    }
   }
 
   // ---------- 打开 / 关闭对话框（不改游戏状态） ----------
@@ -7058,8 +7562,12 @@ function installLeaderboardUi(S, deps) {
     state.identity = identityStore.read();
     state.identityEpoch++;
     state.boards = null;
-    state.boardsEpoch = -1;
     state.weekKey = '';
+    state.weekFileKey = '';
+    state.weekStale = false;
+    state.boardSource = '';
+    state.boardStale = false;
+    state.generatedAt = '';
     state.boardState = 'idle';
     state.boardError = '';
     state.activeTab = 'all';
@@ -7075,11 +7583,11 @@ function installLeaderboardUi(S, deps) {
     renderAll();
     const closeBtn = $('lbCloseBtn');
     if (closeBtn) { try { closeBtn.focus({preventScroll: true}); } catch { closeBtn.focus(); } }
-    if (!api.configured) {
+    if (!board.configured) {
       state.boardState = 'unconfigured';
       renderAll();
     } else {
-      void loadBoard();
+      void loadBoard(false);
     }
     return true;
   }
@@ -7132,14 +7640,26 @@ function installLeaderboardUi(S, deps) {
       state.identityEpoch++;
       state.justRegistered = true;
       if (inputEl) inputEl.value = '';
-      if (resultState.roundId && resultState.game === S.game && resultState.status === 'unregistered') {
+      // 本周本机最高分还没上传过：登记成功后自动补传这一局。
+      let toUpload = null;
+      try {
+        const weekKey = weekKeyFor(new Date(clock()));
+        const progress = progressStore.read(weekKey);
+        const decision = recordRegistered(progress);
+        progressStore.save(decision.progress);
+        if (decision.round) {
+          pendingStore.add(decision.round);
+          toUpload = decision.round;
+        }
+      } catch {}
+      if (toUpload && resultState.roundId === toUpload.roundId && resultState.game === S.game && resultState.status === 'unregistered') {
         resultState.status = 'pending';
         updateResultStatusDom();
       }
       renderAll();
       void (async () => {
-        await flushScores(); // 先同步本机已有的待同步成绩（若有）
-        if (isCurrent(session)) void loadBoard(); // 再拉取带本人昵称与新名次的榜单
+        await flushScores();
+        if (isCurrent(session)) void loadBoard(false);
       })();
     } catch (error) {
       if (!isCurrent(session)) return;
@@ -7148,7 +7668,6 @@ function installLeaderboardUi(S, deps) {
       if (error && error.code === 'aborted') { renderForm(); return; }
       state.formError = registerErrorMessage(error);
       renderForm();
-      // 输入框保留原内容并重新可编辑，玩家可修改后再次提交。
       try { if (inputEl) inputEl.focus(); } catch {}
     }
   }
@@ -7166,7 +7685,7 @@ function installLeaderboardUi(S, deps) {
   });
   $('lbCloseBtn').addEventListener('click', close);
   layer.addEventListener('click', event => { if (event.target === layer) close(); });
-  if (retryBtn) retryBtn.addEventListener('click', () => { if (state.boardState !== 'loading') void loadBoard(); });
+  if (retryBtn) retryBtn.addEventListener('click', () => { if (state.boardState !== 'loading') void loadBoard(true); });
   if (tabAll) tabAll.addEventListener('click', () => switchTab('all'));
   if (tabWeek) tabWeek.addEventListener('click', () => switchTab('week'));
   for (const button of [tabAll, tabWeek]) {
@@ -7189,41 +7708,79 @@ function installLeaderboardUi(S, deps) {
   document.addEventListener('keydown', onKeyDown);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state.open) close();
+    else if (!document.hidden) retryPending();
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => {
+      retryPending();
+      if (state.open && board.configured) void loadBoard(true);
+    });
+  }
+  // 上次离线时留下的待补传成绩：页面启动后自动重试（没有待传记录时不发任何请求）。
+  setTimeout(() => { try { retryPending(); } catch {} }, 0);
 
   function snapshot() {
     const identity = state.identity || identityStore.read();
-    const hasBoard = displayBoardsForIdentity();
-    const scope = state.boards ? state.boards[state.activeTab] : null;
+    const entries = activeEntries();
+    let self = null;
+    if (identity) {
+      const publicEntry = entries.find(entry => entry.nickname === identity.nickname);
+      if (publicEntry) self = {rank: publicEntry.rank, nickname: identity.nickname, score: publicEntry.score};
+      else {
+        const pair = selfPairForTab(state.activeTab);
+        if (pair && pair.rank !== null) self = {rank: pair.rank, nickname: identity.nickname, score: pair.score};
+      }
+    }
+    const weekKey = currentWeekKey();
+    let weekly = null;
+    try {
+      const progress = progressStore.read(weekKey);
+      weekly = {
+        weekKey, best: progress.bestRound ? progress.bestRound.score : null,
+        uploadedScore: progress.uploadedScore
+      };
+    } catch {}
+    const snapshotSelf = identity ? selfStore.read() : null;
     return {
-      enabled: true, configured: !!api.configured, endpoint: api.endpoint || '', open: state.open, source: state.source,
+      enabled: true, configured: !!api.configured, endpoint: api.endpoint || '',
+      boardBaseUrl: board.baseUrl || '', boardConfigured: !!board.configured,
+      open: state.open, source: state.source,
       boardState: state.boardState, boardError: state.boardError || null, activeTab: state.activeTab,
-      weekKey: state.weekKey || '',
-      entries: scope ? scope.entries.map(item => ({rank: item.rank, nickname: item.nickname, score: item.score})) : [],
-      self: hasBoard && scope && scope.self ? {rank: scope.self.rank, nickname: scope.self.nickname, score: scope.self.score} : null,
+      weekKey: state.weekKey || '', weekFileKey: state.weekFileKey || '', weekStale: !!state.weekStale,
+      boardSource: state.boardSource || '', boardStale: !!state.boardStale, generatedAt: state.generatedAt || '',
+      entries: entries.map(item => ({rank: item.rank, nickname: item.nickname, score: item.score})),
+      self,
       identity: identity ? {playerId: identity.playerId, nickname: identity.nickname} : null,
       hasPending: pendingStore.list().length,
+      weekly,
+      selfSnapshot: snapshotSelf ? {
+        weekKey: snapshotSelf.weekKey,
+        all: {rank: snapshotSelf.all.rank, score: snapshotSelf.all.score},
+        week: {rank: snapshotSelf.week.rank, score: snapshotSelf.week.score}
+      } : null,
       registering: state.registering,
       formError: state.formError || '',
       lastRound: resultState.roundId
-        ? {roundId: resultState.roundId, status: resultState.status, rank: resultState.rank, code: resultState.code || ''}
+        ? {roundId: resultState.roundId, status: resultState.status, rank: resultState.rank,
+          weekRank: resultState.weekRank, code: resultState.code || ''}
         : null
     };
   }
 
-  return {enabled: true, configured: !!api.configured, isOpen: () => state.open, open, close, onResultShown, snapshot};
+  return {enabled: true, configured: !!api.configured, isOpen: () => state.open, open, close, onResultShown, snapshot, retryPending};
 }
 
 module.exports = { installLeaderboardUi, newRoundId, registerErrorMessage, boardErrorMessage };
   };
   __modules["leaderboard/index.js"] = function (module, exports, __require) {
 'use strict';
-// 排行榜模块入口：单独组装 config / api / storage / ui。
+// 排行榜模块入口：单独组装 config / api / public-board / storage / ui（#1111）。
 // 游戏其它部分只通过 S.leaderboard.isOpen() 和结算回调与它打交道；
 // 这个模块初始化失败或接口不可用时，只隐藏排行入口，不会阻断游戏启动。
 const { readRuntimeConfig, resolveConfig } = __require("leaderboard/config.js");
 const { createApi } = __require("leaderboard/api.js");
-const { createIdentityStore, createPendingStore } = __require("leaderboard/storage.js");
+const { createPublicBoardClient } = __require("leaderboard/public-board.js");
+const { createIdentityStore, createPendingStore, createProgressStore, createSelfStore } = __require("leaderboard/storage.js");
 const { installLeaderboardUi } = __require("leaderboard/ui.js");
 
 function hide(id) {
@@ -7250,9 +7807,15 @@ function installLeaderboard(S, options) {
   }
   try {
     const api = createApi({endpoint: config.endpoint, timeoutMs: config.timeoutMs, fetchImpl: opts.fetchImpl});
+    const board = createPublicBoardClient({
+      baseUrl: config.boardBaseUrl, timeoutMs: config.timeoutMs,
+      cacheTtlMs: config.boardCacheMs, fetchImpl: opts.fetchImpl, storage: opts.storage, clock: opts.clock
+    });
     const identityStore = createIdentityStore(opts.storage);
     const pendingStore = createPendingStore(opts.storage);
-    const ui = installLeaderboardUi(S, {config, api, identityStore, pendingStore});
+    const progressStore = createProgressStore(opts.storage);
+    const selfStore = createSelfStore(opts.storage);
+    const ui = installLeaderboardUi(S, {config, api, board, identityStore, pendingStore, progressStore, selfStore, clock: opts.clock});
     if (!ui) {
       for (const id of ['titleRankBtn', 'resultRankBtn', 'resultRankStatus']) hide(id);
       S.leaderboard = disabledHandle();
