@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "scope": "all",
-  "generatedAt": "2026-12-31T07:25:50.964Z",
-  "publishedAt": "2026-12-31T07:25:50.964Z",
+  "generatedAt": "2026-12-31T23:01:39.688Z",
+  "publishedAt": "2026-12-31T23:01:53.542Z",
   "entries": [
     {
       "rank": 1,
@@ -26,6 +26,11 @@
     },
     {
       "rank": 5,
+      "nickname": "吕景悦",
+      "score": 27
+    },
+    {
+      "rank": 6,
       "nickname": "nico",
       "score": 25
     }
