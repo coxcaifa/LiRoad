@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "weekKey": "2026-12-28",
-  "generatedAt": "2026-12-31T23:02:41.425Z",
+  "generatedAt": "2027-01-01T00:15:00.685Z",
   "boards": {
     "all": [
       {
@@ -16,13 +16,13 @@
       },
       {
         "rank": 3,
-        "nickname": "LoL",
-        "score": 50
+        "nickname": "吕景悦",
+        "score": 69
       },
       {
         "rank": 4,
-        "nickname": "吕景悦",
-        "score": 49
+        "nickname": "LoL",
+        "score": 50
       },
       {
         "rank": 5,
@@ -48,13 +48,13 @@
       },
       {
         "rank": 3,
-        "nickname": "LoL",
-        "score": 50
+        "nickname": "吕景悦",
+        "score": 69
       },
       {
         "rank": 4,
-        "nickname": "吕景悦",
-        "score": 49
+        "nickname": "LoL",
+        "score": 50
       },
       {
         "rank": 5,
