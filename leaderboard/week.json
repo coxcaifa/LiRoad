@@ -2,8 +2,8 @@
   "schema": 1,
   "scope": "week",
   "weekKey": "2026-12-28",
-  "generatedAt": "2026-12-31T23:01:39.688Z",
-  "publishedAt": "2026-12-31T23:01:53.542Z",
+  "generatedAt": "2027-01-01T00:15:00.685Z",
+  "publishedAt": "2027-01-01T00:15:28.153Z",
   "entries": [
     {
       "rank": 1,
@@ -17,18 +17,18 @@
     },
     {
       "rank": 3,
+      "nickname": "吕景悦",
+      "score": 69
+    },
+    {
+      "rank": 4,
       "nickname": "LoL",
       "score": 50
     },
     {
-      "rank": 4,
+      "rank": 5,
       "nickname": "世上一个是因为什么",
       "score": 28
-    },
-    {
-      "rank": 5,
-      "nickname": "吕景悦",
-      "score": 27
     },
     {
       "rank": 6,
