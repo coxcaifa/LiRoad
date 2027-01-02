@@ -2,8 +2,8 @@
   "schema": 1,
   "scope": "week",
   "weekKey": "2026-12-28",
-  "generatedAt": "2027-01-01T00:15:00.685Z",
-  "publishedAt": "2027-01-01T00:15:28.153Z",
+  "generatedAt": "2027-01-02T05:20:42.279Z",
+  "publishedAt": "2027-01-02T05:20:59.327Z",
   "entries": [
     {
       "rank": 1,
@@ -17,21 +17,26 @@
     },
     {
       "rank": 3,
+      "nickname": "蓝莓宝宝",
+      "score": 114
+    },
+    {
+      "rank": 4,
       "nickname": "吕景悦",
       "score": 69
     },
     {
-      "rank": 4,
+      "rank": 5,
       "nickname": "LoL",
       "score": 50
     },
     {
-      "rank": 5,
+      "rank": 6,
       "nickname": "世上一个是因为什么",
       "score": 28
     },
     {
-      "rank": 6,
+      "rank": 7,
       "nickname": "nico",
       "score": 25
     }
